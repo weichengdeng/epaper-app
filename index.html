@@ -1,0 +1,2029 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e3e8eb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15171a" media="(prefers-color-scheme: dark)">
+<!-- GitHub Pages cannot send headers, so the policy rides in a meta tag. The GitHub token lives in
+     localStorage: only our own scripts, GitHub's API and MediaPipe's CDN may be reached. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://cdn.jsdelivr.net https://storage.googleapis.com; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='14' y='4' width='36' height='56' rx='3' fill='%23232427'/%3E%3Crect x='18' y='8' width='28' height='48' fill='%23e3e8eb'/%3E%3Cpath d='M22 18h20M22 24h20M22 30h14' stroke='%231f2226' stroke-width='2'/%3E%3Crect x='22' y='38' width='20' height='12' fill='%23943524'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>電子ペーパーフレーム</title>
+<style>
+  :root {
+    /* the panel's own colours: its cool white lightened for the ground, its black and red */
+    --paper: #e3e8eb; --raised: #f3f5f6; --ink: #1f2226; --mute: #5d666c; --line: #c5ced2;
+    --red: #943524; --panel: #b8c6cc; --veilc: rgba(227, 232, 235, .55);
+    --serif: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "Source Han Serif JP", "Songti SC", serif;
+    --sans: -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "PingFang SC", sans-serif;
+    --bar: env(safe-area-inset-bottom); --mini: 62px;
+    /* four sizes: page names, source names and titles (mincho), text and actions, notes */
+    --f1: 22px; --f2: 17px; --f3: 15px; --f4: 13px;
+    --shine: rgba(255, 255, 255, .6); --glow: #e58a6f; --ok: #4e7d5b; --warnline: rgba(148, 53, 36, .3);
+    /* the frame's shape, width over height: 3:5 hung upright (縦), 5:3 turned on its side (横).
+       Set from the gateway's setting through [data-land] on <html>, never from the phone's own
+       orientation (the media queries below are about the phone) */
+    --ar: .6;
+  }
+  [data-land="1"] { --ar: 1.6667; }
+  @media (prefers-color-scheme: dark) {
+    :root { --paper: #15171a; --raised: #1e2124; --ink: #e4e8ea; --mute: #98a2a8; --line: #30353a; --red: #dc7660; --shine: rgba(255, 255, 255, .06); --ok: #7fae8a; --warnline: rgba(208, 102, 79, .35); --veilc: rgba(21, 23, 26, .55); }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: var(--f3)/1.5 var(--sans); }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; background: none; border: 0; padding: 0; }
+  button:disabled { opacity: .4; cursor: default; }
+  [hidden] { display: none !important; }
+  .mute { color: var(--mute); }
+  .serif { font-family: var(--serif); }
+
+  /* One screen, the page never scrolls (a long grid scrolls inside its own area). Master and
+     detail, like the paper's own desk: the sources (src), the chosen one's contents (main), the
+     frame as it is now (now), under the masthead (top). Four shapes:
+     - phone upright: the frame and the sources; a source opens over them, with a way back;
+     - phone sideways: sources as a narrow rail | the frame | the contents;
+     - iPad upright, small windows: sources | the frame over the contents;
+     - iPad sideways, desktop: sources | contents | the frame. */
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  :root { --dock: 300px; }
+  .app { height: 100vh; height: 100dvh; display: grid; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+         grid-template: "top" auto "now" minmax(0, 1fr) "src" auto / minmax(0, 1fr); }
+  .app > .top { grid-area: top; }
+  .app > .src { grid-area: src; }
+  .app > .now { grid-area: now; }
+  .app > .main { grid-area: main; }
+  .now { min-height: 0; min-width: 0; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .main { min-height: 0; min-width: 0; display: none; flex-direction: column; }
+  /* phone upright: a source opens over the frame (留言 keeps the frame: it is written on it) */
+  @media (max-width: 699px) and (orientation: portrait) {
+    .app.open { grid-template: "top" auto "main" minmax(0, 1fr) / minmax(0, 1fr); }
+    .app.open > .src, .app.open > .now { display: none; }
+    .app.open > .main { display: flex; }
+    .app.open[data-src=msg] { grid-template: "top" auto "now" minmax(0, 1fr) "main" auto / minmax(0, 1fr); }
+    .app.open[data-src=msg] > .now { display: grid; }
+    .app.open[data-src=msg] .caption { display: none; }
+    .app.open[data-src=msg] .main .panel { height: 268px; flex: none; }
+  }
+  /* iPad upright, a narrow desktop window: sources at the left, the frame over the contents */
+  @media (min-width: 700px) {
+    .app { grid-template: "top top" auto "src now" minmax(240px, 46%) "src main" minmax(0, 1fr) / 208px minmax(0, 1fr); }
+    /* a wide frame needs less height (each shape below restates its whole grid, so this one does not leak into them) */
+    [data-land="1"] .app { grid-template: "top top" auto "src now" minmax(200px, 38%) "src main" minmax(0, 1fr) / 208px minmax(0, 1fr); }
+    .app > .src, .app > .main { display: flex; }
+    .back { display: none !important; }
+  }
+  /* iPad sideways, desktop: sources | contents | the frame */
+  @media (min-width: 1000px) and (min-height: 600px) {
+    .app { grid-template: "top top top" auto "src main now" minmax(0, 1fr) / 220px minmax(0, 1fr) clamp(280px, 28vw, 380px); }
+    .app > .now { border-left: 1px solid var(--line); padding-bottom: 12px; grid-template-rows: auto auto; align-content: start; }
+    /* the frame at the top of its column, as wide as the column allows (and short enough to fit) */
+    .now .stage { container-type: inline-size; padding-top: 20px; }
+    .now .bezel { --g: min((100cqw - 56px) / var(--ar), 100dvh - 52px - 190px); }
+    /* a frame on its side: a wider column, so the picture is not a strip */
+    [data-land="1"] .app { grid-template: "top top top" auto "src main now" minmax(0, 1fr) / 220px minmax(0, 1fr) clamp(300px, 34vw, 480px); }
+  }
+  /* phone sideways: no room for a masthead's height; the sources as a rail of names */
+  @media (max-height: 540px) and (orientation: landscape) {
+    .app { grid-template: "top top top" auto "src now main" minmax(0, 1fr) / 100px calc((100dvh - 44px - 72px) * var(--ar) + 40px) minmax(0, 1fr); }
+    /* a frame on its side would take the whole width: at most half of it, the contents keep the rest */
+    [data-land="1"] .app { grid-template: "top top top" auto "src now main" minmax(0, 1fr) / 100px min(calc((100dvh - 44px - 72px) * var(--ar) + 40px), 46vw) minmax(0, 1fr); }
+    .app > .src, .app > .main { display: flex; }
+    .app > .now { border-right: 1px solid var(--line); }
+    .back { display: none !important; }
+  }
+
+  /* ---- 画面: the panel itself */
+  /* ---- top: the day, like a masthead, and the display's state */
+  /* the masthead, as on every page of the paper: the name, a red hairline, the day; a red rule */
+  .top { display: flex; align-items: center; gap: 12px; min-height: 52px; margin: 0 16px; border-bottom: 1px solid var(--red); }
+  .brand { font: 600 var(--f1)/1 var(--serif); letter-spacing: .08em; white-space: nowrap; }
+  .rule { flex: none; width: 1px; align-self: stretch; margin: 12px 0; background: var(--red); }
+  .today { display: flex; flex-direction: column; min-width: 0; overflow: hidden; font-size: var(--f4); line-height: 1.3; color: var(--mute); white-space: nowrap; }
+  .today b { color: var(--ink); font-weight: 400; }
+  .top .topr { margin-left: auto; }
+  @media (max-height: 540px) and (orientation: landscape) { .top { min-height: 44px; } .rule { margin: 10px 0; } }
+  .chip { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px 0 10px; border-radius: 14px;
+          background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); color: var(--mute); font-size: var(--f4);
+          font-variant-numeric: tabular-nums; white-space: nowrap; transition: color .3s, box-shadow .3s; }
+  .chip .ico { width: 14px; height: 14px; flex: none; overflow: visible; }
+  .chip .ico > * { opacity: 0; transition: opacity .25s; }
+  .chip .bars rect { fill: currentColor; opacity: .22; }
+  .chip .bars rect.on { opacity: 1; }
+  .chip[data-tone=ok] .bars { opacity: 1; }
+  .chip[data-tone=ok] .bars rect.on { fill: var(--ok); }
+  .chip .track, .chip .arc { fill: none; stroke-width: 1.7; }
+  .chip .track { stroke: currentColor; stroke-opacity: .16; }
+  .chip .arc { stroke: var(--red); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100; transform: rotate(-90deg); transform-origin: 7px 7px; }
+  .chip[data-tone=busy] { color: var(--ink); }
+  .chip[data-tone=busy] .track, .chip[data-tone=busy] .arc { opacity: 1; }
+  .chip[data-arc=spin] .arc { stroke-dashoffset: 70; animation: spin .9s linear infinite; }
+  .chip[data-arc=draw] .arc { animation: ring var(--dur) linear var(--delay) both; }
+  .chip[data-tone=warn] { color: var(--red); box-shadow: inset 0 0 0 1px var(--warnline); }
+  .chip[data-tone=warn] .dot { opacity: 1; fill: var(--red); }
+
+  /* the frame fills the height it is given (the stage is a size container) */
+  .stage { container-type: size; min-height: 0; display: grid; place-items: center; padding: 12px 0 0; }
+  .bezel { --g: min(100cqh - 16px, (100cqw - 56px) / var(--ar));  /* the glass's height: 3:5 or 5:3, inside the stage */
+           position: relative; height: calc(var(--g) + 16px); width: calc(var(--g) * var(--ar) + 16px);
+           padding: 8px; background: #232427; border-radius: 4px; touch-action: pan-y; user-select: none; }
+  @media (prefers-color-scheme: dark) { .bezel { background: #050506; box-shadow: 0 0 0 1px var(--line); } }
+  .glass { position: relative; height: 100%; background: var(--panel); overflow: hidden; transition: transform .25s; }
+  .glass.dragging { transition: none; }
+  .glass.loading { background: linear-gradient(100deg, transparent 35%, rgba(255, 255, 255, .45) 50%, transparent 65%) var(--panel);
+                   background-size: 250% 100%; animation: shimmer 1.4s linear infinite; }
+  .glass .blank { position: absolute; inset: 0; display: grid; place-items: center; color: #4d555a; font-size: var(--f4); }
+  /* the picture: a new one fades in over the old. Everything that moves here moves by transform
+     or opacity only, so phones keep it on the GPU and it stays smooth. */
+  .layers { position: absolute; inset: 0; }
+  .pane { position: absolute; inset: 0; overflow: hidden; opacity: 0; transition: opacity .45s; }
+  .pane.in { opacity: 1; }
+  .pane > * { width: 100%; height: 100%; object-fit: cover; display: block; }
+  /* a frame of the other shape (the moment the orientation changes): whole, not cut */
+  .pane.odd > * { object-fit: contain; }
+  /* a frame not on the panel yet is written into the glass from the top as it is sent: the pane
+     slides up out of view and its picture back down by the same amount (--r 0..1, set per frame) */
+  .pane.coming, .pane.coming > * { will-change: transform; }
+  .pane.coming { transform: translateY(calc((var(--r, 1) - 1) * 100%)); }
+  .pane.coming > * { transform: translateY(calc((1 - var(--r, 1)) * 100%)); }
+  .scan { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .3s;
+          transform: translateY(calc(var(--r, 0) * 100%)); will-change: transform; }
+  .scan::before { content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: #fff;
+                  box-shadow: 0 0 12px 4px rgba(255, 255, 255, .7), 0 0 3px 1px var(--glow); }
+  .glass[data-state=send] .scan { opacity: 1; }
+  /* not on the panel yet: washed out; while the panel draws it, it comes up to full colour */
+  .dim { position: absolute; inset: 0; background: #f3f3ef; opacity: 0; transition: opacity .5s; pointer-events: none; }
+  .glass[data-state=pending] .dim, .glass[data-state=send] .dim, .glass[data-state=wait] .dim { opacity: .5; }
+  .glass[data-state=draw] .dim { animation: develop var(--dur) linear var(--delay) both; }
+  /* while the panel draws, light crosses the picture from the top left corner to the bottom right,
+     slow at the corners, quick in the middle, then a pause */
+  .wave { position: absolute; inset: -40%; pointer-events: none; opacity: 0; transition: opacity .6s; transform: translate(-45%, -45%);
+          background: linear-gradient(135deg, transparent 43%, rgba(255, 255, 255, .55) 50%, transparent 57%); will-change: transform; }
+  .glass[data-state=draw] .wave { opacity: 1; animation: sweep 3.4s cubic-bezier(.7, 0, .3, 1) infinite; }
+  /* the panel inverts a few times when a refresh starts; so does the picture */
+  .flash { position: absolute; inset: 0; background: #fff; mix-blend-mode: difference; opacity: 0; pointer-events: none; }
+  .glass.flashing .flash { animation: flash .8s steps(1, end) both; }
+  .draft { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; display: none; touch-action: pan-y; }
+  .glass.drafting .draft { display: block; }
+  .glass.drafting.pen .draft { touch-action: none; cursor: crosshair; }
+  .meter { position: absolute; left: 8px; right: 8px; bottom: 2.5px; height: 3px; overflow: hidden; opacity: 0; transition: opacity .4s; }
+  .meter.on { opacity: 1; }
+  .meter i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: var(--glow); transform-origin: 0 0; transform: scaleX(0); transition: transform .9s linear; }
+  .meter.send i { transition: none; }
+  .meter.fetch i { width: 28%; transform: none; transition: none; animation: slide 1.2s ease-in-out infinite; }
+  .meter.draw i { transition: none; animation: fill var(--dur) linear var(--delay) both; }
+  .meter.done i { transform: none; transition: transform .3s; }
+  .caption { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 58px; padding: 6px 16px 4px; }
+  .caption { min-width: 0; }
+  @media (min-width: 1000px) and (min-height: 600px) { .caption { flex-direction: column; align-items: stretch; gap: 8px; } .caption .acts { justify-content: flex-start; } .caption .next { padding-left: 0; } }
+  @media (max-height: 540px) and (orientation: landscape) {
+    .caption { flex-direction: column; align-items: stretch; gap: 0; min-height: 0; padding: 4px 14px 8px; }
+    .caption .title { min-height: 0; }
+    .caption .acts .next { padding: 4px 0 0; }
+  }
+  .caption > div:first-child { min-width: 0; }
+  .caption .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font: 600 var(--f2)/1.3 var(--serif); min-height: 23px; overflow: hidden; }
+  .caption .sub { display: block; min-height: 17px; font-size: var(--f4); color: var(--mute); font-variant-numeric: tabular-nums;
+                  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .caption .sub.warn { color: var(--red); }
+  .next { font-size: var(--f3); font-weight: 500; color: var(--ink); padding: 6px 0 6px 12px; }
+  .caption .acts { display: flex; align-items: center; gap: 4px; flex: none; }
+  .caption .sub.busy { color: var(--ink); }
+
+  /* ---- the sources, and under them the chosen one's panel */
+  /* the sources: a list with what each holds (phone upright: rows over the frame; elsewhere a
+     column at the left); the one on the frame carries a red dot */
+  .src { display: flex; flex-direction: column; padding: 0 16px 8px; }
+  .src button { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 0; border-top: 1px solid var(--line); text-align: left; }
+  .src .n { position: relative; font: 600 var(--f2)/1 var(--serif); letter-spacing: .04em; }
+  .src .s { margin-left: auto; font-size: var(--f4); color: var(--mute); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .src button::after { content: ""; width: 7px; height: 7px; margin: 0 2px 0 4px; border: solid var(--line); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+  /* the dot stands outside the name, so names line up (and centre) with or without it */
+  /* 画報 and 名画 have no pages for a frame on its side: greyed, with the reason as their note */
+  .src button[aria-disabled=true] .n { color: var(--mute); }
+  .src button[data-live] .n::after { content: ""; position: absolute; left: 100%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 6px; border-radius: 50%; background: var(--red); }
+  @media (min-width: 700px), (max-height: 540px) and (orientation: landscape) {
+    /* names on the masthead's 16 px line; the chosen one's ground runs in from the rail's edge */
+    .src { padding: 12px 10px 12px 0; gap: 2px; border-right: 1px solid var(--line); }
+    .src button { min-height: 46px; padding: 0 12px 0 16px; border: 0; border-radius: 0 8px 8px 0; transition: background .2s; }
+    .src button::after { display: none; }
+    .src button.on { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+    .src button.on .n { color: var(--red); }
+  }
+  @media (max-height: 540px) and (orientation: landscape) {
+    .src { padding: 8px 6px; }
+    .src button { flex-direction: column; justify-content: center; gap: 3px; min-height: 52px; padding: 0; text-align: center; border-radius: 8px; }
+    .src .s { display: none; }
+  }
+  /* the detail: the source's name (and on a phone the way back), then its panel */
+  .dh { flex: none; display: flex; align-items: center; gap: 6px; min-height: 52px; padding: 0 16px; }
+  .dh h2 { margin: 0; font: 600 var(--f1)/40px var(--serif); letter-spacing: .08em; }
+  /* the way back: a chevron before the page's name, as on every page of its own */
+  .back { display: grid; place-items: center; width: 34px; height: 40px; margin-left: -10px; color: var(--ink); font-size: 0; }
+  .back::before { content: ""; width: 10px; height: 10px; margin-left: 4px; border: solid currentColor; border-width: 0 0 1.5px 1.5px; transform: rotate(45deg); }
+  @media (min-width: 700px), (max-height: 540px) and (orientation: landscape) { .dh { min-height: 48px; } }
+  @media (min-width: 700px) and (max-height: 599px) { .dh { display: none; } }
+  @media (max-height: 540px) and (orientation: landscape) { .dh { display: none; } }
+  @media (max-width: 699px) and (orientation: portrait) { .app.open[data-src=msg] .dh { min-height: 44px; } }
+  .panel { flex: 1; min-height: 0; padding: 4px 16px 14px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+  @media (min-width: 700px) { .main { border-top: 1px solid var(--line); } }
+  @media (min-width: 1000px) and (min-height: 600px), (max-height: 540px) and (orientation: landscape) { .main { border-top: 0; } }
+  @media (max-height: 540px) and (orientation: landscape) { .panel { padding: 10px 16px 10px; } }
+
+  /* a panel's head: where it stands on the left, what can be done on the right */
+  .ph { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; font-size: var(--f4); }
+  .ph .sub { min-width: 0; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .ph .sub b { color: var(--ink); font-weight: 600; }
+  .ph .sub.warn { color: var(--red); }
+  .ph .sub.busy { color: var(--ink); }
+  .ph .sub.busy::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 7px; vertical-align: -1px;
+                          border: 1.5px solid var(--red); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+  .ph .acts { flex: none; display: flex; align-items: center; gap: 16px; }
+  /* actions are ink; red is only for the selected source, today and live state */
+  .link { color: var(--ink); font-size: var(--f3); font-weight: 500; padding: 4px 0; white-space: nowrap; }
+  .link.strong { color: var(--ink); }
+  .ib { display: grid; place-items: center; width: 28px; height: 28px; margin: -2px -4px; color: var(--mute); border-radius: 50%; }
+  .ib svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .ib.busy { color: var(--red); }
+  .ib.busy svg { animation: spin 1.1s linear infinite; }
+  .note { font-size: var(--f4); color: var(--mute); margin: 0; text-align: center; }
+
+  /* pages and photos: two rows of five that fill the panel; a tap shows one, 选择 picks */
+  .tiles { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tw, 76px), 1fr)); align-content: start;
+           gap: 14px 10px; overflow-y: auto; overscroll-behavior: contain; padding: 3px; margin: -3px; scrollbar-width: thin; }
+  @media (min-width: 1000px) and (min-height: 600px) { .tiles { --tw: 104px; gap: 18px 14px; } }
+  @media (max-height: 540px) and (orientation: landscape) { .tiles { --tw: 66px; gap: 10px 8px; } }
+  .tile { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; transition: transform .12s; }
+  .tile:active { transform: scale(.95); }
+  .tile .pic { position: relative; flex: none; width: 100%; aspect-ratio: 3 / 5; display: block; background: var(--raised);
+               box-shadow: 0 0 0 1px var(--line); overflow: hidden; transition: opacity .2s, box-shadow .25s; }
+  .tile .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .tile .pic .nm { position: absolute; inset: 0; display: grid; place-items: center; font: 600 var(--f2)/1 var(--serif); }
+  .tile .name { flex: none; max-width: 100%; font-size: var(--f4); line-height: 1.25; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile.off .pic { opacity: .4; }
+  .tile.here .pic { opacity: 1; box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--ink); }
+  .tile.here .name { color: var(--ink); font-weight: 600; }
+  .tile.here .name::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 4px; border-radius: 50%; background: var(--red); vertical-align: 2px; }
+  /* picking: the whole picture is the target; a mark in its corner */
+  .tiles.picking .tile .pic { opacity: 1; box-shadow: 0 0 0 1px var(--line); }
+  .tiles.picking .tile .pic::after { content: ""; position: absolute; inset: 0; background: var(--veilc); transition: background .15s; }
+  .tiles.picking .tile.chosen .pic::after { background: rgba(29, 31, 34, .1); }
+  .tiles.picking .tile .pic::before { content: ""; position: absolute; z-index: 1; right: 3px; bottom: 3px; width: 18px; height: 18px; border-radius: 50%;
+                                      background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--mute); }
+  .tiles.picking .tile.chosen .pic::before { background: var(--ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M5 9.2l2.6 2.6L13 6.4' fill='none' stroke='%23f3f5f6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 18px;
+                                             box-shadow: none; animation: pop .25s ease-out; }
+  .tiles.picking .tile .name { color: var(--mute); font-weight: 400; }
+  .tiles.picking .tile .name::before { display: none; }
+  .tiles.six { --tw: 64px; }
+  @media (min-width: 1000px) and (min-height: 600px) { .tiles.six { --tw: 92px; } }
+  .tile.add .pic { display: grid; place-items: center; background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--mute); font-size: 26px; font-weight: 300; }
+  .tiles > .sk { aspect-ratio: 3 / 5; width: 100%; }
+  /* the album follows the frame's shape: wider cells, 5:3 pictures. A photo of the other shape
+     sits whole inside its cell, dimmed, marked 縦 or 横 */
+  [data-land="1"] #grid { grid-template-columns: repeat(auto-fill, minmax(calc(var(--tw, 76px) * 1.6), 1fr)); }
+  [data-land="1"] #grid .pic, [data-land="1"] #grid > .sk { aspect-ratio: 5 / 3; }
+  .tile.other .pic img { object-fit: contain; opacity: .4; }
+  .tile .ori { position: absolute; z-index: 1; left: 3px; top: 3px; padding: 0 5px; border-radius: 4px; background: var(--paper);
+               color: var(--ink); font: var(--f4)/18px var(--sans); }
+  .empty { flex: 1; display: grid; place-content: center; text-align: center; color: var(--mute); line-height: 1.8; font-size: var(--f3); }
+  .empty button { margin-top: 8px; color: var(--ink); font-weight: 500; }
+
+  /* choices: plain words; the chosen one raised on a hairline, like the chosen source */
+  .seg { display: flex; gap: 2px; }
+  .seg button { flex: 1; padding: 5px 11px; border-radius: 8px; font-size: var(--f4); color: var(--mute); white-space: nowrap; transition: background .2s, color .2s; }
+  .seg button.on { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font-weight: 600; }
+  .card .seg button.on { background: var(--paper); }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 36px; background: transparent; margin: 6px 0 0; }
+  input[type=range]::-webkit-slider-runnable-track { height: 2px; background: var(--line); }
+  input[type=range]::-moz-range-track { height: 2px; background: var(--line); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -10px; border-radius: 50%;
+                                             background: var(--ink); border: 4px solid var(--paper); box-shadow: 0 0 0 1px var(--ink); }
+  input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--ink); border: 4px solid var(--paper); box-shadow: 0 0 0 1px var(--ink); }
+  .cta:disabled { background: none; color: var(--mute); box-shadow: inset 0 0 0 1px var(--line); opacity: 1; }
+  .cta { display: block; width: 100%; padding: 11px; border-radius: 8px; background: var(--ink); color: var(--paper); font-size: var(--f3); font-weight: 600; text-align: center; text-decoration: none; }
+
+  /* ---- 留言: written here, seen on the frame's picture above */
+  .mrow { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .mrow > .lbl { flex: none; font-size: var(--f4); color: var(--mute); }
+  .mrow .seg { flex: none; }
+  .mfield { display: block; width: 100%; padding: 8px 11px; border-radius: 8px; border: 1px solid var(--line);
+            background: var(--raised); font: var(--f3)/1.45 var(--serif); resize: none; -webkit-appearance: none; color: var(--ink); }
+  .mfield:focus { outline: none; border-color: var(--ink); }
+  textarea.mfield { flex: 1; min-height: 0; }
+  input.mfield { flex: 1; min-width: 0; padding: 6px 11px; }
+  .mtools { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+  .swatches { display: flex; gap: 11px; }
+  .swatches button { width: 24px; height: 24px; border-radius: 8px; background: var(--c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12);
+                     transition: box-shadow .15s, transform .12s; }
+  .swatches button:active { transform: scale(.9); }
+  .swatches button.on { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--ink); }
+  .mnote { flex: 1; display: grid; place-content: center; text-align: center; font-size: var(--f4); color: var(--mute); line-height: 1.7; }
+
+  /* ---- 画画: the 画板 is a page of its own (/draw), full screen for an iPad */
+  .dwrap { flex: 1; min-height: 0; display: flex; gap: 16px; align-items: center; }
+  /* the drawing as a sheet on a hairline, not a second frame */
+  .dthumb { flex: none; height: calc(var(--dock) - 126px); aspect-ratio: 3 / 5; background: var(--panel); box-shadow: 0 0 0 1px var(--line); display: block; text-decoration: none; }
+  #v-draw { justify-content: center; }
+  #v-draw .dwrap { flex: none; }
+  .dtext span:empty { display: none; }
+  .app.open .dwrap, .main:not(:only-child) .dwrap { justify-content: center; }
+  @media (max-width: 699px) and (orientation: portrait) {
+    .dwrap { flex-direction: column; justify-content: center; gap: 18px; text-align: center; }
+    .dthumb { height: min(48vh, 400px); }
+    .dtext { max-width: 300px; }
+  }
+  @media (min-width: 1000px) and (min-height: 600px) {
+    .dwrap { flex-direction: column; justify-content: center; gap: 20px; text-align: center; }
+    .dthumb { height: min(52vh, 460px); }
+    .dtext { max-width: 360px; }
+    .dacts { width: 100%; max-width: 360px; align-self: center; }
+    .note { align-self: center; }
+    /* 留言 at desk width: the form at a readable width, the message itself on the frame at the right */
+    #v-msg { max-width: 620px; }
+    #v-msg textarea.mfield { flex: none; height: 140px; }
+    #v-msg .mtools { flex: none; }
+  }
+  .dthumb span { display: block; width: 100%; height: 100%; background: var(--panel); }
+  .dthumb img { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+  /* a drawing on its side: sized by its width (by its height it would run off a phone) */
+  [data-land="1"] .dthumb { aspect-ratio: 5 / 3; height: auto; width: min(52%, 320px); }
+  @media (max-width: 699px) and (orientation: portrait) { [data-land="1"] .dthumb { width: min(100%, 440px); } }
+  @media (min-width: 1000px) and (min-height: 600px) { [data-land="1"] .dthumb { width: min(100%, 520px); } }
+  .dempty { display: grid !important; place-items: center; color: #4d555a; font-size: var(--f4); }
+  .dtext { min-width: 0; font-size: var(--f4); color: var(--mute); line-height: 1.65; }
+  .dtext b { display: block; color: var(--ink); font: 600 var(--f2)/1.4 var(--serif); margin-bottom: 4px; }
+  .dacts { flex: none; display: flex; align-items: center; gap: 18px; }
+  .dacts .cta { flex: 1; }
+  .dacts .link { text-decoration: none; }
+
+  /* ---- motion */
+  .sk, .pic.loading, .title:empty::before {
+    background: linear-gradient(100deg, transparent 35%, var(--shine) 50%, transparent 65%) var(--line);
+    background-size: 250% 100%; animation: shimmer 1.4s linear infinite; }
+  .title:empty::before { content: ""; display: inline-block; width: 5em; height: .8em; border-radius: 2px; }
+  .pic img { transition: opacity .3s; }
+  .pic.loading img { opacity: 0; }
+  .rise { animation: rise .35s ease-out calc(var(--d, 0) * 35ms) backwards; }
+  .panel:not([hidden]) { animation: rise .25s ease-out; }
+  .cta, .next { transition: transform .12s; }
+  .cta:active { transform: scale(.97); }
+  @keyframes shimmer { from { background-position: 125% 0 } to { background-position: -25% 0 } }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px) } }
+  @keyframes pop { 50% { transform: scale(1.18) } }
+  @keyframes develop { from { opacity: .5 } to { opacity: 0 } }
+  @keyframes flash { 0%, 50% { opacity: 1 } 25%, 75% { opacity: 0 } }
+  @keyframes fill { from { transform: scaleX(.15) } to { transform: scaleX(1) } }
+  @keyframes slide { from { left: -28% } to { left: 100% } }
+  @keyframes spin { to { transform: rotate(360deg) } }
+  @keyframes sweep { 0% { transform: translate(-45%, -45%) } 70%, 100% { transform: translate(45%, 45%) } }
+  @keyframes ring { from { stroke-dashoffset: 100 } to { stroke-dashoffset: 0 } }
+
+  /* ---- the photo editor */
+  dialog { border: 0; padding: 0; color: var(--ink); background: var(--raised); }
+  dialog::backdrop { background: rgba(8, 8, 10, .5); }
+  dialog.editor { width: 100%; max-width: 540px; height: 100dvh; max-height: 100dvh; margin: 0 auto; }
+  @media (min-height: 860px) and (min-width: 600px) {
+    dialog.editor { height: auto; margin: auto; border-radius: 10px; }
+    .cropwrap { height: 520px; }  /* a dialog as tall as its contents: the box needs a height of its own */
+    [data-land="1"] .cropwrap { height: 430px; }
+  }
+  .ed { height: 100%; display: grid; grid-template-rows: auto 1fr auto auto auto; gap: 12px; padding: max(14px, env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom)); }
+  .ed .top { display: flex; justify-content: space-between; align-items: baseline; margin: 0; min-height: 0; border: 0; }
+  .ed h3 { margin: 0; font: 600 var(--f1)/1.2 var(--serif); letter-spacing: .08em; }
+  /* the crop box keeps the frame's shape whatever room it gets: its width is the largest that fits
+     both ways (--cw), its height follows from it, so the picture is never stretched */
+  .cropwrap { min-height: 0; container-type: size; display: grid; place-items: center; }
+  .crop { --cw: min(100cqw, 100cqh * var(--ar), 312px); width: var(--cw); height: calc(var(--cw) / var(--ar));
+          touch-action: none; background: #ccc; overflow: hidden; cursor: grab; }
+  [data-land="1"] .crop { --cw: min(100cqw, 100cqh * var(--ar)); }
+  [data-land="1"] dialog.editor { max-width: 760px; }
+  .crop canvas { width: 100%; height: 100%; display: block; }
+  .ed .zoom { display: flex; align-items: center; gap: 12px; font-size: var(--f3); color: var(--mute); }
+  .ed label { font-size: var(--f3); display: flex; gap: 8px; align-items: center; }
+  .ed .zoom span { white-space: nowrap; }
+  .ed .opts { display: grid; gap: 10px; }
+  .ed input[type=checkbox] { accent-color: var(--ink); width: 18px; height: 18px; margin: 0; flex: none; }
+  .ed .bar2 { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
+  .ed .bar2 button { padding: 13px; border-radius: 8px; font-size: var(--f3); border: 1px solid var(--ink); }
+  .ed .bar2 .primary { background: var(--ink); color: var(--paper); font-weight: 600; }
+
+  /* ---- 设置: everything set once and left alone, on one sheet over the page (nothing scrolls) */
+  .topr { display: flex; align-items: center; gap: 10px; }
+  .gear { width: 32px; height: 32px; margin: 0 -6px 0 0; }
+  .gear svg { width: 20px; height: 20px; stroke-width: 1.5; }
+  dialog.sheet { width: 100%; max-width: 540px; height: 100dvh; max-height: 100dvh; margin: 0 auto; background: var(--paper); }
+  dialog.sheet[open] { animation: lift .28s cubic-bezier(.3, .7, .2, 1); }
+  @media (min-height: 700px) and (min-width: 600px) { dialog.sheet { height: fit-content; margin: auto; border-radius: 10px; } }
+  .set { height: 100%; display: flex; flex-direction: column; overflow: hidden auto;  /* scrolls only on the smallest phones */
+         padding: env(safe-area-inset-top) 20px max(18px, env(safe-area-inset-bottom)); }
+  .set .top { flex: none; margin: 0; min-height: 52px; justify-content: space-between; }
+  .set .top h3 { margin: 0; font: 600 var(--f1)/1 var(--serif); letter-spacing: .08em; }
+  .set h4 { margin: 16px 2px 7px; font-size: var(--f4); font-weight: 400; color: var(--mute); letter-spacing: .15em; }
+  .card { flex: none; padding: 0 14px; border-radius: 10px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+  .row { display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 7px 0; }
+  .row + .row { border-top: 1px solid var(--line); }
+  .row > .lbl { flex: none; width: 5em; font-size: var(--f3); white-space: nowrap; }
+  .row > .lbl.sm { width: 2.5em; }  /* the intervals: short names, so six choices fit beside them */
+  .row > .val { flex: 1; min-width: 0; text-align: right; font-size: var(--f4); color: var(--mute); font-variant-numeric: tabular-nums; line-height: 1.45; }
+  .row > .val b { color: var(--ink); font-weight: 600; }
+  a.row { color: inherit; text-decoration: none; }
+  a.row > .go { margin-left: -4px; color: var(--mute); font-size: var(--f2); line-height: 1; }
+  .row > .val .bad { color: var(--red); }
+  .row > .val .warn { display: block; color: var(--red); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* the three intervals share one grid of six columns, right-aligned */
+  .row > .seg { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .row > .seg button:first-child:nth-last-child(5) { grid-column-start: 2; }
+  .row > .seg button:first-child:nth-last-child(2) { grid-column: 3 / span 2; }  /* two choices, a third each, flush right */
+  .row > .seg button:first-child:nth-last-child(2) + button { grid-column: span 2; }
+  .row > .seg button { min-width: 0; padding: 5px 0; }
+  .row input[type=time] { flex: none; -webkit-appearance: none; appearance: none; height: 32px; min-width: 88px; padding: 0 12px; margin-left: auto;
+                          border: 0; border-radius: 8px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--line);
+                          font: 500 var(--f3)/32px var(--sans); text-align: center; font-variant-numeric: tabular-nums; }
+  .row input[type=time]:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--ink); }
+  .row input[type=time]::-webkit-date-and-time-value { text-align: center; }
+  .row input[type=time]::-webkit-calendar-picker-indicator { opacity: .55; }
+  @media (prefers-color-scheme: dark) { .row input[type=time]::-webkit-calendar-picker-indicator { filter: invert(1); } }
+  .hint { margin: 7px 2px 0; font-size: var(--f4); line-height: 1.55; color: var(--mute); }
+  @keyframes lift { from { opacity: 0; transform: translateY(18px) } }
+
+  /* a page the frame keeps but whose edition is older than today (its weather or news is out of
+     date): dimmed, and said so on the picture; the frame leaves it out of the turns */
+  .tile.stale .pic:not(.loading) img, .tile.stale .pic .nm { opacity: .45; }
+  /* (not while picking: picking draws its own veil with the same ::after) */
+  .tiles:not(.picking) .tile.stale .pic::after { content: "古い版"; position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 0; background: var(--paper);
+                                                 color: var(--red); font: var(--f4)/1.3 var(--sans); text-align: center; }
+
+  /* ---- the link to the frame: the page works over Bluetooth only, so nothing can be shown until
+     the phone is paired with the frame (a tap is needed: the browser asks which device) */
+  /* above the 画帳 (.drawer, 35): a link lost while drawing shows 再接続中… and the button at once;
+     the 画帳 stays alive underneath and comes back with the link */
+  .connect { position: fixed; inset: 0; z-index: 36; display: grid; place-content: center; justify-items: center; gap: 14px;
+             padding: 24px; background: var(--paper); text-align: center; }
+  .connect[hidden] { display: none !important; }
+  .connect b { font: 600 var(--f1)/1.3 var(--serif); letter-spacing: .08em; }
+  .connect p { margin: 0; max-width: 300px; font-size: var(--f4); line-height: 1.7; color: var(--mute); }
+  .connect .cta { width: auto; min-width: 220px; padding: 13px 24px; }
+  .connect .spin { border-color: var(--line); border-top-color: var(--ink); }
+  .connect .link { font-size: var(--f4); color: var(--mute); }
+  /* the 画帳 over the page, in the same document, so the Bluetooth link stays up while drawing */
+  .drawer { position: fixed; inset: 0; z-index: 35; background: var(--paper); }
+  .drawer iframe { display: block; width: 100%; height: 100%; border: 0; }
+  /* the GitHub token: pasted once, never shown again */
+  .row input.tok { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--paper);
+                   box-shadow: inset 0 0 0 1px var(--line); font-size: var(--f4); }
+  /* masked by CSS, not type=password: Chrome offers to save password fields to the Google account
+     whatever autocomplete says, and the token is to stay in this browser only */
+  .row input.tok { -webkit-text-security: disc; text-security: disc; }
+  .row input.tok:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--ink); }
+  .row .acts2 { flex: none; display: flex; gap: 14px; }
+
+  /* above the connect screen too: a failed connect is told there */
+  .toast { position: fixed; left: 50%; bottom: calc(var(--bar) + 18px); transform: translate(-50%, 8px); opacity: 0; pointer-events: none;
+           background: var(--ink); color: var(--paper); padding: 9px 16px; border-radius: 8px; font-size: var(--f3); transition: .2s; white-space: nowrap; z-index: 40; }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+  .veil { position: fixed; inset: 0; z-index: 30; background: rgba(8, 8, 10, .55); color: #fff; display: none; place-content: center; justify-items: center; gap: 14px; }
+  .veil.on { display: grid; animation: rise .2s ease-out; }
+  .spin { width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .25); border-top-color: #fff; animation: spin .8s linear infinite; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    .spin { animation: spin 1.6s linear infinite !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app" data-src="paper">
+  <header class="top">
+    <b class="brand">フレーム</b><i class="rule"></i>
+    <div class="today"><b id="day"></b><span id="wday"></span></div>
+    <div class="topr">
+      <button class="chip" id="chip" data-tone="busy" data-arc="spin">
+        <svg class="ico" viewBox="0 0 14 14" aria-hidden="true">
+          <g class="bars"><rect x="1.2" y="8.5" width="2.6" height="4" rx=".7"/><rect x="5.7" y="5.5" width="2.6" height="7" rx=".7"/><rect x="10.2" y="2.5" width="2.6" height="10" rx=".7"/></g>
+          <circle class="track" cx="7" cy="7" r="5.6"/><circle class="arc" cx="7" cy="7" r="5.6" pathLength="100"/>
+          <circle class="dot" cx="7" cy="7" r="3.2"/>
+        </svg>
+        <span id="chipText">接続中</span>
+      </button>
+      <!-- Tabler Icons "settings" (MIT) -->
+      <button class="ib gear" id="setOpen" aria-label="設定" title="設定"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065z"/><path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"/></svg></button>
+    </div>
+  </header>
+
+  <!-- the frame, as large as the screen leaves room for, and what it shows -->
+  <section class="now">
+  <div class="stage" id="screen">
+    <div class="bezel" id="bezel">
+      <div class="glass loading" id="glass">
+        <div class="layers" id="layers"></div>
+        <div class="dim"></div>
+        <div class="scan"></div>
+        <div class="wave"></div>
+        <div class="blank" id="blank" hidden>画面にはまだ何もありません</div>
+        <div class="flash"></div>
+        <canvas class="draft" id="msgCanvas" width="480" height="800"></canvas>
+      </div>
+      <div class="meter" id="meter"><i id="fill"></i></div>
+    </div>
+  </div>
+  <div class="caption">
+    <div><span class="title" id="nowTitle"></span><span class="sub" id="nowSub"></span></div>
+    <div class="acts"><button class="next" id="advance" hidden>次の面 →</button></div>
+  </div>
+  </section>
+
+  <nav class="src" id="src">
+    <button data-v="paper" class="on" aria-label="画報"><span class="n">画報</span><span class="s" id="sPaper"></span></button>
+    <button data-v="gallery" aria-label="名画"><span class="n">名画</span><span class="s" id="sGallery"></span></button>
+    <button data-v="album" aria-label="アルバム"><span class="n">アルバム</span><span class="s" id="sAlbum"></span></button>
+    <button data-v="msg" aria-label="伝言"><span class="n">伝言</span><span class="s" id="sMsg"></span></button>
+    <button data-v="draw" aria-label="お絵かき"><span class="n">お絵かき</span><span class="s" id="sDraw"></span></button>
+  </nav>
+
+  <main class="main">
+  <div class="dh"><button class="back" id="back" aria-label="フレームに戻る"></button><h2 id="srcName">画報</h2></div>
+
+  <!-- 画报: a tap shows a page; 选择轮流 picks the pages that take turns -->
+  <section class="panel" id="v-paper">
+    <div class="ph" id="pHead">
+      <span class="sub" id="edSub"></span>
+      <span class="acts">
+        <button class="ib" id="refetch" aria-label="画報を更新" title="画報を更新"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.3 8.6A5.4 5.4 0 1 1 11.8 4"/><path d="M12.4 1.6v3h-3"/></svg></button>
+        <button class="link" id="pPick">めくる面を選ぶ</button>
+      </span>
+    </div>
+    <div class="ph" id="pPickHead" hidden>
+      <span class="sub" id="pPickSub"></span>
+      <span class="acts"><button class="link" id="pAll">すべて選択</button><button class="link strong" id="pDone">完了</button></span>
+    </div>
+    <div class="tiles" id="pages"><i class="sk"></i><i class="sk"></i><i class="sk"></i><i class="sk"></i><i class="sk"></i></div>
+  </section>
+
+  <!-- 相册: a tap shows a photo; 选择 picks photos to delete -->
+  <section class="panel" id="v-album" hidden>
+    <div class="ph" id="aHead">
+      <span class="sub" id="albumSub"></span>
+      <span class="acts"><button class="link" id="aPick">選択</button></span>
+    </div>
+    <div class="ph" id="aPickHead" hidden>
+      <span class="sub" id="aPickSub"></span>
+      <span class="acts"><button class="link" id="aAll">すべて選択</button><button class="link" id="aDel">削除</button><button class="link strong" id="aDone">完了</button></span>
+    </div>
+    <div class="tiles" id="grid"><i class="sk"></i><i class="sk"></i><i class="sk"></i><i class="sk"></i><i class="sk"></i></div>
+    <div class="empty" id="albumEmpty" hidden><span>アルバムはまだ空です</span><button id="addEmpty">スマホから写真を選ぶ</button></div>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+  </section>
+
+  <!-- 名画: the day's public-domain pictures; a tap shows one, then they take turns -->
+  <section class="panel" id="v-gallery" hidden>
+    <div class="ph">
+      <span class="sub" id="galSub"></span>
+      <span class="acts"><button class="link" id="galPlay">順番に表示</button></span>
+    </div>
+    <div class="tiles six" id="works"><i class="sk"></i><i class="sk"></i><i class="sk"></i><i class="sk"></i><i class="sk"></i><i class="sk"></i></div>
+  </section>
+
+  <!-- 留言: written here, shown on the frame's picture above until it is sent -->
+  <section class="panel" id="v-msg" hidden>
+    <div class="mrow">
+      <div class="seg" id="msgMode" style="flex: none"><button data-v="type" class="on">文字</button><button data-v="draw">手書き</button></div>
+      <div class="swatches" id="msgInk"></div>
+    </div>
+    <div class="mtools" id="typeTools">
+      <textarea class="mfield" id="msgText" rows="2" maxlength="140" placeholder="家族へのひとこと"></textarea>
+      <div class="mrow">
+        <input class="mfield" id="msgFrom" maxlength="20" placeholder="名前（任意）" autocomplete="off">
+        <div class="seg" id="msgStyle" style="flex: none"><button data-v="note">便箋</button><button data-v="big">大きな字</button><button data-v="card">カード</button></div>
+      </div>
+    </div>
+    <div class="mtools" id="drawTools" hidden>
+      <div class="mnote">上の画面にそのまま書けます</div>
+      <div class="mrow">
+        <div class="seg" id="msgPen" style="flex: none"><button data-v="4">細</button><button data-v="8">中</button><button data-v="16">太</button></div>
+        <span><button class="link" id="msgUndo">一画戻す</button>　<button class="link" id="msgWipe">手書きを消す</button></span>
+      </div>
+    </div>
+    <div class="mrow"><span class="lbl">表示</span><div class="seg" id="msgFor"><button data-v="60">1時間</button><button data-v="180">3時間</button><button data-v="today">今日</button><button data-v="0">ずっと</button></div></div>
+    <button class="cta" id="msgSend">フレームに送る</button>
+  </section>
+
+  <!-- 画画: the 画板 (/draw) is a page of its own, full screen for an iPad -->
+  <section class="panel" id="v-draw" hidden>
+    <div class="dwrap">
+      <a class="dthumb" href="draw.html" data-draw="" aria-label="画帳を開く"><img id="drawPic" alt="" hidden><span class="dempty" id="drawEmpty">まだ絵がありません</span></a>
+      <div class="dtext">
+        <b>画帳</b>
+        <span id="drawSub"></span>
+        <div><button class="link" id="drawLive" hidden>フレームの絵を下げる</button></div>
+      </div>
+    </div>
+    <p class="note">Chrome のメニューで「ホーム画面に追加」すると、画帳を全画面で開けます</p>
+    <div class="dacts"><a class="cta" href="draw.html" data-draw="" id="drawOpen">画帳を開く</a><a class="link" href="draw.html#new" data-draw="#new" id="drawNew" hidden>新しく描く</a></div>
+  </section>
+  </main>
+</div>
+
+<dialog class="editor" id="editor">
+  <div class="ed">
+    <div class="top"><h3 id="edPhoto">写真を調整</h3><button class="mute" id="cancel">キャンセル</button></div>
+    <div class="cropwrap"><div class="crop" id="cropBox"><canvas id="crop" width="480" height="800"></canvas></div></div>
+    <div class="zoom"><span>拡大</span><input type="range" id="zoom" min="1" max="4" step="0.01" value="1" aria-label="拡大"></div>
+    <div class="opts">
+      <label><input type="checkbox" id="fitAll"> 全体を表示（まわりに余白）</label>    </div>
+    <div class="bar2"><button id="previewBtn">仕上がりを見る</button><button class="primary" id="upload">アップロード</button></div>
+  </div>
+</dialog>
+
+<!-- 设置: the intervals, the paper's daily time, and how the frame is doing -->
+<dialog class="sheet" id="settings">
+  <div class="set">
+    <header class="top"><h3>設定</h3><button class="link strong" id="setDone" autofocus>完了</button></header>
+    <h4>切り替えの間隔</h4>
+    <div class="card">
+      <div class="row"><span class="lbl sm" id="lFlip">画報</span><div class="seg" id="flipSeg"></div></div>
+      <div class="row"><span class="lbl sm" id="lArt">名画</span><div class="seg" id="artSeg"></div></div>
+      <div class="row"><span class="lbl sm" id="lInt">写真</span><div class="seg" id="intSeg"></div></div>
+    </div>
+    <h4>画報</h4>
+    <div class="card">
+      <div class="row"><span class="lbl">ニュース源</span><div class="seg" id="newsSeg"></div></div>
+      <label class="row"><span class="lbl">毎日の更新</span><input type="time" id="wake" step="300" required></label>
+      <div class="row"><span class="lbl">いまの版</span><span class="val" id="setEdition"></span></div>
+      <!-- the phone downloads the paper from the private repository with a token pasted once -->
+      <div class="row"><span class="lbl">GitHub</span><input class="tok" id="ghTok" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" aria-label="GitHub トークン">
+        <span class="acts2"><button class="link strong" id="ghSave">保存</button><button class="link" id="ghDel">削除</button></span></div>
+    </div>
+    <p class="hint" id="wakeHint"></p>
+    <h4>フレーム</h4>
+    <div class="card">
+      <div class="row"><span class="lbl">向き</span><div class="seg" id="landSeg"></div></div>
+      <div class="row"><span class="lbl">画面</span><span class="val" id="setDisplay"></span><button class="link" id="disconnect">切断</button></div>
+      <div class="row"><span class="lbl">保存容量</span><span class="val" id="setRoom"></span></div>
+    </div>
+  </div>
+</dialog>
+
+<!-- until the phone is linked with the frame over Bluetooth -->
+<div class="connect" id="connect">
+  <b>フレーム</b>
+  <p id="connectNote">スマホの Bluetooth をオンにして、フレームの近くでタップしてください</p>
+  <i class="spin" id="connectSpin" hidden></i>
+  <button class="cta" id="connectBtn">フレームにつなぐ</button>
+  <button class="link" id="connectSet">設定</button>
+</div>
+<div class="drawer" id="drawer" hidden></div>
+
+<div class="toast" id="toast" role="status"></div>
+<div class="veil" id="veil"><i class="spin"></i><span id="veilText"></span></div>
+
+<script type="module">
+import { PALETTE, convert, pack, preview, unpack } from "./epd.js";
+import * as T from "./transport.js";
+import * as gh from "./gh.js";
+import * as sync from "./sync.js";
+const PHOTO_FIT = { skinLift: 0, bright: 0.25, skinWarm: 0.4, skinHue: 5 };  // "B" + "W3"
+
+const $ = (id) => document.getElementById(id);
+// The frame hangs upright (縦, 480 x 800) or on its side (横, 800 x 480): one setting on the
+// gateway (s.land). Everything drawn here for the frame is W x H; a frame's bytes are always 192000.
+let LAND = false, W = 480, H = 800;
+const FRAME = 192000;
+try { LAND = localStorage.getItem("frameLand") === "1"; } catch {}  // the last known shape, until the first status
+[W, H] = LAND ? [800, 480] : [480, 800];
+document.documentElement.dataset.land = LAND ? "1" : "0";
+const ORI = (land) => (land ? "横" : "縦");
+const DRAW_S = 30;  // a panel refresh, seconds
+const FLIP = [10, 30, 60, 180, 360], EVERY = [30, 60, 180, 360, 720, 1440], ART = [30, 60, 180, 360, 1440];
+const WD = "日月火水木金土";
+let lastRegen = "";
+let s = null, epoch = 0, pollTimer, toastTimer, cardSig = "", gridSig = "";
+
+// ------------------------------------------------------------------ plumbing
+async function api(path, opts) {
+  let r;
+  try { r = await T.api(path, opts); }
+  catch (e) { throw e.name === "TypeError" ? new Error("フレームにつながりません") : e; }  // not the browser's English
+  if (!r.ok) throw new Error(await r.text() || r.status);
+  return r.headers.get("content-type")?.includes("json") ? r.json() : r.text();
+}
+function toast(t) {
+  $("toast").textContent = t;
+  $("toast").classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").classList.remove("on"), 2400);
+}
+function veil(on, t) { $("veil").classList.toggle("on", on); if (t) $("veilText").textContent = t; }
+
+// Asks the frame to do something. `guess` applies the expected result to the page at once; the
+// frame's next status confirms it or puts it right. Statuses asked for before the answer are
+// dropped, so they cannot undo the guess.
+async function act(path, msg, guess) {
+  epoch++;
+  if (guess && s) { guess(s); render(); }
+  try { await api(path, { method: "POST" }); if (msg) toast(msg); }
+  catch (e) { toast(e.message); }
+  epoch++;
+  refresh();
+}
+
+// Every second while the panel is changing, every 5 s otherwise, rarely in a background tab. The
+// frame also says when anything changed ({ev:"st"} over Bluetooth), so most refreshes come from
+// that; the timer only catches what an event could have missed. The phone's clock is lent to the
+// frame by ble.js on every connect, so there is no /api/time here any more.
+const regenOn = () => s && ["start", "running", "fetch"].includes(s.regen);  // a new edition being made
+const moving = () => s && (s.fetch || s.phase === "send" || s.phase === "draw" || (s.want !== s.shown && s.phase !== "wait") || regenOn());
+async function refresh() {
+  clearTimeout(pollTimer);
+  if (T.linkState() !== "open") { setChip("warn", "未接続"); return; }  // the link's own handler refreshes once it is back
+  const e = epoch;
+  try {
+    const r = await api("/api/status");
+    if (e === epoch) { s = r; render(); }
+  } catch {
+    if (e === epoch) setChip("warn", T.linkState() === "open" ? "接続できません" : "未接続");
+  }
+  clearTimeout(pollTimer);
+  if (T.linkState() !== "open") return;
+  pollTimer = setTimeout(refresh, document.hidden ? 30000 : !moving() ? 5000 : s?.phase === "send" ? 500 : 1000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+// a burst of events (one per state change, 250 ms apart at most) asks for one status
+let soonTimer;
+const refreshSoon = () => { clearTimeout(soonTimer); soonTimer = setTimeout(refresh, 150); };
+T.onEvent((e) => e?.ev === "st" && refreshSoon());
+// a new edition being made on GitHub changes the page's state without the frame knowing
+gh.onChange(() => refreshSoon());
+
+// ------------------------------------------------------------------ the Bluetooth link
+// Nothing is shown until the frame is linked: a first tap pairs (the browser lists the frames in
+// reach); a lost link is retried by ble.js on its own while the page is visible.
+const hasBle = !!navigator.bluetooth && isSecureContext;
+function linkView(state) {
+  const open = state === "open", busy = state === "connecting", lost = state === "lost";
+  $("connect").hidden = open;
+  $("connectSpin").hidden = !(busy || lost);
+  $("connectBtn").hidden = busy || !hasBle;
+  $("connectBtn").textContent = lost ? "もう一度つなぐ" : "フレームにつなぐ";
+  $("connectNote").textContent = !hasBle ? "このブラウザは Bluetooth に対応していません。Android の Chrome で開いてください"
+    : busy ? "フレームに接続中…" : lost ? "再接続中…" : "スマホの Bluetooth をオンにして、フレームの近くでタップしてください";
+  if (!open) setChip("warn", "未接続");
+}
+// (the daily paper download on connect and every 10 minutes is transport.js's: sync.daily())
+T.onLink((state) => {
+  linkView(state);
+  if (state !== "open") return;
+  epoch++;
+  refresh();
+});
+$("connectBtn").onclick = async () => {
+  try { await T.connect(); }
+  catch (e) {
+    linkView(T.linkState());
+    // the chooser was closed without picking a frame: ble.js turns NotFoundError into this
+    if (e?.name === "NotFoundError" || e?.message === "フレームが選ばれませんでした") return;
+    // ble.js speaks Japanese (e.g. ファームウェアの更新が必要です); the browser's own errors do not
+    toast(/[\u3040-\u30ff\u4e00-\u9fff]/.test(e?.message || "") ? e.message : "フレームにつながりません");
+  }
+};
+$("connectSet").onclick = () => { $("settings").showModal(); renderSettings(); };
+$("disconnect").onclick = () => { $("settings").close(); T.disconnect(); };
+
+const fmt = (m) => (m < 60 ? `${m}分` : m < 1440 ? `${m / 60}時間` : `${m / 1440}日`);
+const nearest = (steps, v) => steps.reduce((b, x, i) => (Math.abs(x - v) < Math.abs(steps[b] - v) ? i : b), 0);
+// a page's thumbnail comes from GitHub (pages/<key>.jpg, kept in IndexedDB by gh.js), not over
+// Bluetooth; it fails without a token, and the caller falls back to the page's name
+const thumb = (p) => gh.thumbUrl(p.key, p.sha.slice(0, 16));
+// What a failed thumbnail may have depended on: the token and the list gh.js knows. A page with
+// no IndexedDB yet asks before sync.daily's pagesTxt() lands, and the page shas do not change
+// when it does, so the tiles (and the screen's noThumb memo) are built again once these move.
+let thumbBasis = "";
+function thumbsChanged() {
+  const b = (gh.token() ? "1" : "0") + gh.edition();
+  if (b === thumbBasis) return false;
+  thumbBasis = b;
+  noThumb.clear();
+  if (painted?.[0] !== "f") painted = null;  // a page's name shown instead of its picture: try again
+  return true;
+}
+// a page's short name, under its picture: no 面, no ・ (科学・文化 would not fit)
+const short = (p) => (p.title === "一面" ? p.title : p.title.replace(/面$/, "").replace(/・/g, ""));
+const remote = () => !!s.display;
+const pageKey = (p) => "paper:" + p.sha;
+const pageBy = (k) => (k?.startsWith("paper:") ? s.pages.find((p) => p.sha === k.slice(6)) : null);
+// the day's list holds the paper's pages and the gallery's works (g01, g02 ...)
+const isWork = (key) => /^g\d\d$/.test(key);
+const paperPages = () => s.pages.filter((p) => !isWork(p.key));
+const works = () => s.pages.filter((p) => isWork(p.key));
+const photoBy = (k) => (k?.startsWith("photo:") ? +k.slice(6) : -1);
+// every photo is for one shape (untagged ones are upright); only those of the frame's shape take turns
+const photoLand = (id) => !!s.photosLand?.includes(id);
+const fits = (id) => photoLand(id) === LAND;
+const turnPhotos = () => s.photos.filter(fits);
+const isMsg = (k) => !!k?.startsWith("msg:");
+// A photo's thumbnail: from IndexedDB, else read from the frame over Bluetooth (transport.js).
+// Photo ids start again on every frame, so the page's own memo is keyed by the frame's tag too:
+// no other frame's photo with the same number can come back. A failed read is not remembered,
+// so the next render tries again.
+// They are asked for one at a time: the frame streams one download at a time, and a full album
+// must not crowd out the status reads between them.
+const photoUrls = new Map();
+let thumbChain = Promise.resolve();
+function photoPic(id) {
+  const k = `${s.tag}:${id}`;
+  if (!photoUrls.has(k)) {
+    const p = thumbChain.then(() => T.getThumbUrl(id));
+    thumbChain = p.catch(() => {});
+    photoUrls.set(k, p.catch((e) => { photoUrls.delete(k); throw e; }));
+  }
+  return photoUrls.get(k);
+}
+// fills the album's <img data-photo> once their pictures arrive; a photo the frame has no thumb
+// for (an error answer such as 404, or a broken one) shows 写 instead. A read that failed because
+// the link dropped or the frame was busy is not the photo's fault: the tile keeps waiting and is
+// tried again on the next render (every status, and the one right after a reconnect). After a few
+// such misses it gives up too, so a thumb that never comes does not keep the queue busy.
+const photoMiss = new Map();  // `${tag}:${id}` -> transient failures so far
+const realMiss = (e) => !!e?.status || /壊れて/.test(e?.message || "");
+function hydratePhotos(root) {
+  for (const img of root.querySelectorAll("img[data-photo]")) {
+    const id = +img.dataset.photo, pic = img.parentElement, k = `${s.tag}:${id}`;
+    img.removeAttribute("data-photo");
+    pic.classList.add("loading");
+    const none = () => { pic.classList.remove("loading"); img.replaceWith(Object.assign(document.createElement("span"), { className: "nm", textContent: "写" })); };
+    img.onload = () => { photoMiss.delete(k); pic.classList.remove("loading"); };
+    img.onerror = none;
+    photoPic(id).then((u) => { if (img.isConnected) img.src = u; }, (e) => {
+      if (!img.isConnected) return;
+      const link = e instanceof TypeError, n = (photoMiss.get(k) || 0) + (link ? 0 : 1);  // a drop does not count
+      if (realMiss(e) || n > 3) return none();
+      photoMiss.set(k, n);
+      img.dataset.photo = id;  // left in place: the next hydratePhotos asks again
+    });
+  }
+}
+// the page after the one on its way, in display order (the frame counts the same way)
+// (in the gallery: the work after it, every work taking its turn)
+function nextPage(st) {
+  const g = st.mode === "gallery", turn = (p) => (g ? isWork(p.key) : !isWork(p.key) && p.on);
+  const n = st.pages.length, at = st.pages.findIndex((p) => pageKey(p) === st.want);
+  for (let k = 1; k <= n; k++) { const p = st.pages[(at + k + n) % n]; if (turn(p)) return p; }
+  return st.pages.find((p) => isWork(p.key) === g) || st.pages[0];
+}
+
+// a page picture, or its name when there is no thumbnail (no GitHub token, or offline)
+function pagePic(p) {
+  const pic = document.createElement("span");
+  pic.className = "pic loading";
+  const img = new Image();
+  img.alt = "";
+  img.onload = () => pic.classList.remove("loading");
+  // no thumbnail yet: the section's first character, like the index of a newspaper
+  img.onerror = () => { img.remove(); pic.classList.remove("loading"); pic.insertAdjacentHTML("afterbegin", `<span class="nm">${short(p)[0]}</span>`); };
+  thumb(p).then((u) => { img.src = u; }, () => img.onerror());
+  pic.appendChild(img);
+  return pic;
+}
+function rise(el, i) { el.classList.add("rise"); el.style.setProperty("--d", Math.min(i, 8)); return el; }
+
+// ------------------------------------------------------------------ sources
+// Master and detail: where the frame's pictures come from - 画报, 名画, 相册, 留言, 画画 - and the
+// chosen one's panel. On a phone held upright the sources are a list under the frame and one opens
+// over them (the browser's back closes it); everywhere else they stay at the left.
+const SRC = ["paper", "album", "gallery", "msg", "draw"];
+const SRC_NAME = { paper: "画報", album: "アルバム", gallery: "名画", msg: "伝言", draw: "お絵かき" };
+const upright = matchMedia("(max-width: 699px) and (orientation: portrait)");
+const shownOnSide = (v) => v !== "paper" && v !== "gallery";  // 画報 and 名画 are upright pages only
+let source = "paper";
+function go(v) {
+  const was = source;
+  source = SRC.includes(v) ? v : LAND ? "album" : "paper";
+  if (LAND && !shownOnSide(source)) source = "album";
+  if (was !== source) { if (pagePick) donePages(); if (photoPick) { photoPick = null; s && renderAlbum(); } }
+  for (const b of $("src").children) b.classList.toggle("on", b.dataset.v === source);
+  for (const id of SRC) $("v-" + id).hidden = id !== source;
+  $("app").dataset.src = source;
+  $("srcName").textContent = SRC_NAME[source];
+  $("glass").classList.toggle("drafting", source === "msg");  // the message being written shows on the frame's picture
+  if (location.hash !== "#" + source) history.replaceState(history.state, "", "#" + source);
+  if (s) renderNow();
+}
+// back from a source on a phone: 留言 drew its preview on the frame's picture, so the picture goes
+// back to what the frame follows
+const modeSrc = () => (!s || s.mode === "paper" ? "paper" : s.mode === "gallery" ? "gallery" : "album");
+function openSource(on) {
+  $("app").classList.toggle("open", on);
+  if (!on && source === "msg") go(modeSrc());
+}
+$("src").onclick = (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.getAttribute("aria-disabled") === "true") return toast("横向きでは画報と名画は表示できません");
+  go(b.dataset.v);
+  if (upright.matches) { openSource(true); history.pushState({ open: 1 }, "", "#" + source); }
+};
+$("back").onclick = () => (history.state?.open ? history.back() : openSource(false));
+addEventListener("popstate", () => openSource(!!history.state?.open));
+// what each source holds, beside its name
+function renderSrc() {
+  const pages = paperPages(), on = pages.filter((p) => p.on).length, w = works().length, n = s.photos.length;
+  const msg = isMsg(s.want), drawn = msg && s.msgKind === "draw";
+  $("sPaper").textContent = !pages.length ? "" : s.mode === "paper" && on > 1 ? `${on}面を順番に` : `${pages.length}面`;
+  $("sGallery").textContent = w ? `${w}点` : "";
+  for (const b of $("src").children) {
+    const off = LAND && !shownOnSide(b.dataset.v);
+    if (off) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled");
+    if (off) b.querySelector(".s").textContent = "横向きでは使えません";
+  }
+  $("sAlbum").textContent = n ? `${n}枚` : "なし";
+  $("sMsg").textContent = msg && !drawn ? (s.msgUntil ? `${s.msgUntil}まで` : "表示中") : "";
+  $("sDraw").textContent = drawn ? (s.msgUntil ? `${s.msgUntil}まで` : "表示中") : "";
+}
+
+// ------------------------------------------------------------------ 画面
+// The chip at the top: the display's link at rest, what is happening while something is
+function setChip(tone, text, arc = "", bars = 0) {
+  const c = $("chip");
+  c.dataset.tone = tone;
+  c.dataset.arc = arc;
+  c.hidden = !tone;
+  $("chipText").textContent = text;
+  c.querySelectorAll(".bars rect").forEach((b, i) => b.classList.toggle("on", i < bars));
+  if (arc !== "send") c.querySelector(".arc").style.strokeDashoffset = "";
+}
+function chip() {
+  const d = s.display, who = "画面";
+  const left = Math.max(1, DRAW_S - s.elapsed);
+  if (s.fetch) return setChip("busy", "ダウンロード中", "spin");
+  if (s.phase === "send" && s.want === s.shown) return setChip("busy", `${who}を確認中`, "spin");
+  if (s.phase === "send" && !s.progress) return setChip("busy", `${who}に接続中`, "spin");
+  if (s.phase === "send") return setChip("busy", `送信 ${Math.round((curState === "send" ? r : s.progress / 100) * 100)}%`, "send");
+  if (s.phase === "draw") return setChip("busy", `${s.active === s.want ? "書き換え中" : "前の分を書き換え中"} · ${left}秒`, "draw");
+  if (s.phase === "wait") return setChip("warn", `${who}未接続`);
+  if (s.want !== s.shown) return setChip("busy", "送信準備中", "spin");
+  if (regenOn()) return setChip("busy", "画報を生成中", "spin");
+  if (!remote()) return setChip("", "");
+  if (!d.online) return setChip("warn", `${who}未接続`);
+  setChip("ok", `${who}接続済み`, "", d.rssi >= -62 ? 3 : d.rssi >= -75 ? 2 : 1);
+}
+$("chip").onclick = () => {
+  if (!s) return;
+  const d = s.display, who = "画面";
+  if (!d) return toast(s.phase ? "画面を書き換え中" : "画面は待機中");
+  toast([d.online ? `電波 ${dbm(d.rssi)} dBm` : `${who}未接続`, d.seen ? `最終通信 ${d.seen}` : "", d.error ? `前回：${jaErr(d.error)}` : ""].filter(Boolean).join(" · "));
+};
+function today() {
+  const t = new Date();
+  $("day").textContent = `${t.getMonth() + 1}月${t.getDate()}日`;
+  $("wday").textContent = WD[t.getDay()] + "曜日";
+}
+today();
+
+function renderNow() {
+  const paper = s.mode === "paper";
+  today();
+  const turn = turnPhotos(), page = pageBy(s.want), i = turn.indexOf(photoBy(s.want)), msg = isMsg(s.want);
+  const drawn = msg && s.msgKind === "draw";
+  $("nowTitle").textContent = msg ? (drawn ? "絵" : "伝言") : page ? page.title : photoBy(s.want) >= 0 ? "写真" : s.want ? "画報" : "まだ何も表示していません";
+  // under the title: where it is in the rotation and when the next one comes
+  let sub = "", subWarn = false;
+  if (paper) {
+    const on = paperPages().filter((p) => p.on), k = on.findIndex((p) => pageKey(p) === s.want);
+    // a failed download, or a frame too full to take every page (sync.js says 容量不足, not 失敗)
+    if (paperWarn()) [sub, subWarn] = [s.paper, true];
+    else if (on.length > 1) sub = (k >= 0 ? `${k + 1} / ${on.length} 面` : `${on.length}面を順番に`) + (s.nextFlip ? ` · ${s.nextFlip} にめくる` : "");
+    else if (s.pages.length) sub = "毎朝更新";
+  } else if (s.mode === "gallery") {
+    const all = works(), k = all.findIndex((p) => pageKey(p) === s.want);
+    sub = (k >= 0 ? `${k + 1} / ${all.length} 点` : `${all.length}点を順番に`) + (s.nextFlip ? ` · ${s.nextFlip} に次の絵` : "");
+  } else if (i >= 0) sub = `${i + 1} / ${turn.length} 枚` + (s.next ? ` · ${s.next} に次の写真` : "");
+  else if (!turn.length) sub = s.photos.length ? `${ORI(LAND)}向きの写真がありません` : "";
+  if (msg) sub = s.msgUntil ? `${s.msgUntil} まで表示、そのあと${paper ? "画報" : s.mode === "gallery" ? "名画" : "写真"}に戻ります` : "ほかに替えるまで表示し続けます";
+  const making = paper && regenOn() && !msg;
+  if (making) sub = regenText();
+  $("nowSub").textContent = sub;
+  $("nowSub").className = "sub" + (making ? " busy" : subWarn ? " warn" : "");
+  const gallery = s.mode === "gallery";
+  const many = paper ? paperPages().filter((p) => p.on).length > 1 : gallery ? works().length > 1 : turn.length > 1;
+  $("advance").hidden = !many && !msg;
+  $("advance").textContent = msg ? (drawn ? "この絵を下げる" : "伝言を下げる") : paper ? "次の面 →" : gallery ? "次の絵 →" : "次の写真 →";
+  if (source === "msg") {  // writing a message: the picture is the message as it will look
+    $("nowTitle").textContent = "伝言のプレビュー";
+    $("nowSub").textContent = msg && !drawn ? (s.msgUntil ? `フレームの伝言は ${s.msgUntil} まで表示` : "フレームの伝言を表示し続けています") : "送るとフレームがこれに替わります";
+    $("nowSub").className = "sub";
+    $("advance").hidden = !(msg && !drawn);
+  }
+  paintScreen();
+  stage();
+
+  for (const b of $("src").children) b.toggleAttribute("data-live", b.dataset.v === (msg ? (drawn ? "draw" : "msg") : paper ? "paper" : gallery ? "gallery" : "album"));
+}
+
+// The picture: the frame on its way to the panel (decoded from the frame itself, in the panel's
+// colours), or its thumbnail while the gateway still downloads it. A new one fades in over the old.
+let painted = null, paintTok = 0;
+const noThumb = new Set();
+function wanted() {
+  const w = s.want;
+  if (w && (w === s.screen || w.startsWith("photo:") || isMsg(w))) return "f" + w;
+  if (pageBy(w) && !noThumb.has(w)) return "t" + w;
+  if (s.screen) return "f" + s.screen;
+  return w ? painted : "";  // the gateway is still downloading it: keep the picture there is
+}
+// a frame's shape by its key: a photo's own, the message's, and the paper and gallery upright
+const keyLand = (k) => (k.startsWith("photo:") ? photoLand(+k.slice(6)) : isMsg(k) ? !!s.msgLand : false);
+function paintScreen() {
+  const want = wanted();
+  if (want === painted) return;
+  painted = want;
+  const tok = ++paintTok, key = want.slice(1);
+  $("blank").hidden = !!want;
+  if (!want) { $("layers").replaceChildren(); $("glass").classList.remove("loading"); return; }
+  if (want[0] === "t") {
+    const img = new Image();
+    img.dataset.key = key;
+    img.dataset.land = "0";  // the paper's pages are upright
+    img.onload = () => tok === paintTok && layer(img);
+    img.onerror = () => { noThumb.add(key); if (tok === paintTok) { painted = null; paintScreen(); } };
+    Promise.resolve().then(() => thumb(pageBy(key))).then((u) => { img.src = u; }, () => img.onerror());
+    return;
+  }
+  // the frame itself: from IndexedDB when the phone sent or saw it before, else read back from
+  // the frame over Bluetooth and inflated (transport.js)
+  T.api(`/api/screen?k=${encodeURIComponent(key)}`).then(async (r) => {
+    const buf = new Uint8Array(await r.arrayBuffer());
+    if (!r.ok || buf.length !== FRAME) throw new Error();
+    if (tok !== paintTok) return;
+    // decoded in its own shape, not the frame's: just after the orientation changes the frame
+    // still holds a picture of the other one
+    const land = keyLand(key), [w, h] = land ? [800, 480] : [480, 800];
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    c.dataset.key = key;
+    c.dataset.land = land ? "1" : "0";
+    c.getContext("2d").putImageData(new ImageData(preview(unpack(buf, w, h)), w, h), 0, 0);
+    layer(c);
+  }).catch(() => { if (tok === paintTok) painted = null; });  // try again with the next status
+}
+function layer(el) {
+  const pane = document.createElement("div");
+  pane.className = "pane";
+  pane.dataset.key = el.dataset.key;
+  pane.dataset.land = el.dataset.land;
+  pane.classList.toggle("odd", el.dataset.land !== (LAND ? "1" : "0"));
+  pane.appendChild(el);
+  pane.classList.toggle("coming", isComing(pane));
+  $("layers").appendChild(pane);
+  $("glass").classList.remove("loading");
+  void pane.offsetWidth;  // laid out at opacity 0 first, so it fades in (rAF can stall in background tabs)
+  pane.classList.add("in");
+  tidy();
+}
+// a picture of a frame that is not on the panel yet: shown as far as it has been sent
+const isComing = (pane) => curState !== "idle" && pane.dataset.key !== s.shown;
+let tidyTimer, tidyTop = null;
+function tidy() {  // once the top picture covers the glass, drop the ones under it
+  const top = $("layers").lastElementChild;
+  if (!top || top === tidyTop || (top.classList.contains("coming") && (curState === "pending" || curState === "send"))) return;
+  tidyTop = top;  // once per picture: statuses every second must not keep putting it off
+  clearTimeout(tidyTimer);
+  tidyTimer = setTimeout(() => { while (top.previousElementSibling) top.previousElementSibling.remove(); }, 1100);
+}
+
+// How much of the frame on its way is written into the glass (--r). The gateway's progress comes
+// twice a second; in between the picture moves every frame at the measured rate, speeding up or
+// slowing down a little to close any gap (never stopping, never going back).
+let r = 1, sendM = null, revealing = false, lastFrame = 0;
+function revealStep(now) {
+  const dt = Math.min(0.1, (now - (lastFrame || now)) / 1000);
+  lastFrame = now;
+  let v;
+  if (curState === "pending") v = 0;
+  else if (curState !== "send") { v = r + (1 - r) * 0.15; if (1 - v < 0.0005) v = 1; }
+  else if (!sendM || !sendM.p) v = r;  // still connecting
+  else {
+    const target = Math.min(1, sendM.p + sendM.rate * (now - sendM.at) / 1000);
+    const speed = Math.max(0.25 * sendM.rate, sendM.rate + 1.5 * (target - r));
+    v = Math.min(0.995, r + speed * dt);
+  }
+  r = v;
+  $("glass").style.setProperty("--r", v.toFixed(4));
+  if (curState === "send") {
+    $("fill").style.transform = `scaleX(${(0.15 * v).toFixed(4)})`;
+    $("chip").querySelector(".arc").style.strokeDashoffset = (100 - v * 100).toFixed(2);
+    const t = `送信 ${Math.round(v * 100)}%`;
+    if ($("chipText").textContent !== t) $("chipText").textContent = t;
+  }
+  revealing = curState === "send" || (curState !== "pending" && v < 1);
+  if (revealing) requestAnimationFrame(revealStep);
+  else lastFrame = 0;
+}
+function reveal() {
+  if (curState === "pending") { r = 0; $("glass").style.setProperty("--r", 0); }  // at once, before a new picture lands
+  if (!revealing) { revealing = true; requestAnimationFrame(revealStep); }
+}
+
+// The picture's state and the light under it, following the panel: download, send, draw.
+// Before it is sent the glass keeps the old picture; the new one is written in from the top as the
+// bytes go out, then comes up to full colour while the panel draws it.
+let lastState = "", lastMeter = "", curState = "";
+function stage() {
+  const g = $("glass"), m = $("meter");
+  const mine = s.active === s.want;
+  const state = s.phase === "draw" && mine ? "draw" : s.phase === "send" && s.progress > 0 && mine && s.want !== s.shown ? "send" : s.phase === "wait" ? "wait"
+    : s.want !== s.shown ? "pending" : "idle";
+  curState = state;
+  const now = performance.now(), p = s.progress / 100;
+  if (state !== "send") sendM = null;
+  else if (!sendM || sendM.key !== s.active) sendM = { key: s.active, p, at: now, rate: 1 / 4.5 };
+  else if (p > sendM.p) {
+    const dt = (now - sendM.at) / 1000;
+    if (sendM.p > 0 && dt > 0.2) sendM.rate = 0.6 * sendM.rate + 0.4 * (p - sendM.p) / dt;
+    sendM.p = p;
+    sendM.at = now;
+  }
+  for (const c of $("layers").children) c.classList.toggle("coming", isComing(c));
+  reveal();
+  tidy();
+  const mode = s.fetch || (s.phase === "send" && !s.progress) ? "fetch" : s.phase === "send" ? "send" : s.phase === "draw" ? "draw" : "";
+  if (mode === "draw" && lastMeter !== "draw") {  // joins the refresh where it is
+    document.body.style.setProperty("--dur", DRAW_S + "s");
+    document.body.style.setProperty("--delay", -Math.min(s.elapsed, DRAW_S - 1) + "s");
+  }
+  if (state === "draw" && lastState !== "draw" && s.elapsed < 3) {
+    g.classList.remove("flashing");
+    void g.offsetWidth;
+    g.classList.add("flashing");
+  }
+  g.dataset.state = state;
+  if (mode !== lastMeter) {
+    if (!mode && lastMeter === "draw") {  // drawn: fill up, then go out
+      m.className = "meter on done";
+      setTimeout(() => { if (!lastMeter) m.className = "meter"; }, 700);
+    } else m.className = "meter" + (mode ? " on " + mode : "");
+  }
+  if (mode !== "send") $("fill").style.transform = "";
+  else if (state !== "send") $("fill").style.transform = `scaleX(${0.15 * p})`;
+  lastState = state;
+  lastMeter = mode;
+  chip();
+}
+$("glass").addEventListener("animationend", (e) => { if (e.animationName === "flash") $("glass").classList.remove("flashing"); });
+
+function advance() {
+  if (isMsg(s.want)) return endMsg();
+  if (s.mode === "paper" || s.mode === "gallery") {
+    const p = nextPage(s);
+    act("/api/nextpage", null, (st) => { st.want = pageKey(p); });
+  } else {
+    const turn = turnPhotos(), at = turn.indexOf(photoBy(s.want)), id = turn[(at + 1) % turn.length];
+    act("/api/next", null, id === undefined ? null : (st) => { st.want = "photo:" + id; st.current = id; });
+  }
+}
+$("advance").onclick = advance;
+
+// swipe the picture to the left for the next one
+let swipe = null;
+$("bezel").onpointerdown = (e) => { if (!$("advance").hidden && source !== "msg") swipe = { x: e.clientX, dx: 0 }; };
+$("bezel").onpointermove = (e) => {
+  if (!swipe) return;
+  swipe.dx = Math.min(0, e.clientX - swipe.x);
+  if (Math.abs(swipe.dx) > 8) { $("glass").classList.add("dragging"); $("glass").style.transform = `translateX(${swipe.dx * .35}px)`; }
+};
+const endSwipe = () => {
+  if (!swipe) return;
+  $("glass").classList.remove("dragging");
+  $("glass").style.transform = "";
+  if (swipe.dx < -60) advance();
+  swipe = null;
+};
+$("bezel").onpointerup = endSwipe;
+$("bezel").onpointercancel = endSwipe;
+
+// ------------------------------------------------------------------ intervals
+// A row of choices (翻页, 换画, 换图 on the settings sheet); `pick` acts on a tap
+function segRow(el, steps, labels, value, pick) {
+  if (el.childElementCount !== steps.length) {
+    el.replaceChildren(...steps.map((v, k) => {
+      const b = document.createElement("button");
+      b.textContent = labels[k];
+      b.onclick = () => pick(v);
+      return b;
+    }));
+  }
+  const at = steps.includes(value) ? steps.indexOf(value) : nearest(steps, value);  // words match exactly
+  [...el.children].forEach((b, k) => b.classList.toggle("on", k === at));
+}
+
+// ------------------------------------------------------------------ 画报
+// Two rows of the day's pages. A tap shows that page at once (the frame switches to the paper if
+// it was on photos). 选择轮流 turns the tiles into checkboxes for the pages that take turns; 完成
+// sends the choice.
+let pagePick = null;  // keys ticked while choosing, or null
+const paperWarn = () => /失敗|容量不足/.test(s.paper || "");
+function editionText() {
+  const m = /(\d+)-(\d+)-(\d+)T(\d+):(\d+)/.exec(s.edition || "");
+  if (!m) return paperPages().length ? "" : "未ダウンロード。右の矢印をタップ";
+  const t = new Date(), isToday = +m[1] === t.getFullYear() && +m[2] === t.getMonth() + 1 && +m[3] === t.getDate();
+  return `${isToday ? "今日" : `${+m[2]}月${+m[3]}日`} ${+m[4]}:${m[5]}版`;
+}
+function renderPaper() {
+  const pages = paperPages(), making = regenOn(), on = pages.filter((p) => p.on), picking = !!pagePick;
+  $("pHead").hidden = picking;
+  $("pPickHead").hidden = !picking;
+  let sub = editionText();
+  if (making) sub = regenText();
+  else if (s.regen === "failed") sub = s.regenError;
+  else if (paperWarn()) sub = esc(s.paper);
+  else if (pages.length) sub += s.mode === "paper" ? ` · <b>${on.length}</b>面を順番に` : ` · ${s.mode === "gallery" ? "名画" : "写真"}を表示中`;
+  $("edSub").innerHTML = sub;
+  $("edSub").className = "sub" + (making ? " busy" : s.regen === "failed" || paperWarn() ? " warn" : "");
+  $("refetch").classList.toggle("busy", making);
+  $("refetch").title = $("refetch").ariaLabel = !s.canRegen ? "画報を再ダウンロード" : making ? "更新中" : "画報をいますぐ更新";
+  $("pPick").hidden = pages.length < 2;
+  if (lastRegen && lastRegen !== s.regen) {  // how it ended
+    if (!s.regen && ["running", "fetch"].includes(lastRegen)) toast("画報を最新版に更新しました");
+    else if (s.regen === "failed") toast(s.regenError);
+  }
+  lastRegen = s.regen;
+  const sig = pages.map((p) => p.sha).join() + "|" + thumbBasis;
+  if (sig !== cardSig) {
+    cardSig = sig;
+    $("pages").replaceChildren(...pages.map((p, n) => {
+      const b = rise(document.createElement("button"), n);
+      b.className += " tile";
+      b.dataset.key = p.key;
+      b.ariaLabel = p.title;
+      b.appendChild(pagePic(p));
+      b.insertAdjacentHTML("beforeend", `<span class="name">${short(p)}</span>`);
+      b.onclick = () => {
+        if (pagePick) {
+          pagePick.has(p.key) ? pagePick.delete(p.key) : pagePick.add(p.key);
+          return renderPaper();
+        }
+        if (pageKey(p) === s.want) return toast(s.want === s.shown ? "フレームにはもうこの面が出ています" : "この面に替えています");
+        act(`/api/page?key=${p.key}`, null, (st) => { st.mode = "paper"; st.msg = 0; st.want = pageKey(p); });
+      };
+      return b;
+    }));
+  }
+  for (const b of $("pages").children) {
+    const p = s.pages.find((q) => q.key === b.dataset.key);
+    if (!p) continue;
+    b.classList.toggle("off", !p.on);
+    b.classList.toggle("stale", !!p.stale);  // the frame keeps an older edition of it, out of the turns
+    b.classList.toggle("here", s.mode === "paper" && pageKey(p) === s.want);
+    b.classList.toggle("chosen", picking && pagePick.has(p.key));
+    b.setAttribute("aria-pressed", picking ? pagePick.has(p.key) : "false");
+  }
+  $("pages").classList.toggle("picking", picking);
+  if (picking) {
+    $("pPickSub").innerHTML = `<b>${pagePick.size}</b>面を選択中`;
+    $("pAll").textContent = pagePick.size === pages.length ? "すべて解除" : "すべて選択";
+  }
+}
+let pickTold = false;
+$("pPick").onclick = () => {
+  pagePick = new Set(paperPages().filter((p) => p.on).map((p) => p.key));
+  renderPaper();
+  if (!pickTold) { pickTold = true; toast("サムネイルをタップして選び、「完了」で決定"); }
+};
+$("pAll").onclick = () => {
+  pagePick = pagePick.size === paperPages().length ? new Set() : new Set(paperPages().map((p) => p.key));
+  renderPaper();
+};
+function donePages() {
+  const keys = paperPages().filter((p) => pagePick.has(p.key)).map((p) => p.key);
+  if (!keys.length) return toast("1面以上選んでください");
+  pagePick = null;
+  const same = keys.join() === paperPages().filter((p) => p.on).map((p) => p.key).join();
+  if (same) return renderPaper();
+  act(`/api/pages?keys=${keys.join(",")}`, keys.length > 1 ? `${keys.length}面を順番に表示` : "この面だけを表示", (st) => {
+    for (const x of st.pages) x.on = keys.includes(x.key);
+    if (st.mode === "paper" && pageBy(st.want) && !pageBy(st.want).on) st.want = pageKey(nextPage(st));
+  });
+}
+$("pDone").onclick = donePages;
+// make a new edition now (GitHub Actions, ~2 minutes); without GitHub, download this one again
+const regenNow = () => (regenOn() ? toast(regenText()) : s?.canRegen
+  ? act("/api/regen", null, (st) => { st.regen = "start"; st.regenFor = 0; })
+  : act("/api/paper", "今日の画報をダウンロード中…"));
+$("refetch").onclick = regenNow;
+function regenText() {
+  const mmss = (t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+  if (s.regen === "fetch") return "新しい版をダウンロード中…";
+  if (s.regen === "start") return "生成を依頼中…";
+  const queued = s.regenFor > 180 ? "GitHub が混雑、順番待ち" : "生成の順番待ち";
+  return `${s.regenStep === "in_progress" ? "新しい版を生成中" : queued} · ${mmss(s.regenFor)}`;
+}
+
+// ------------------------------------------------------------------ 名画
+// The day's dozen public-domain pictures in two rows. A tap shows one (the frame switches to the
+// gallery), and from then on they take turns; 轮流播放 starts that from the first.
+let workSig = "";
+const workName = (p) => p.title.split("　").pop();  // a print's title without its series
+function renderGallery() {
+  const all = works(), on = s.mode === "gallery";
+  $("galSub").innerHTML = !all.length ? "名画は未ダウンロード。明朝の更新で届きます"
+    : on ? `今日の <b>${all.length}</b> 点 · 順番に表示中` : `今日の名画 <b>${all.length}</b> 点 · タップでフレームに表示`;
+  $("galPlay").hidden = on || !all.length;
+  const sig = all.map((p) => p.sha).join() + "|" + thumbBasis;
+  if (sig !== workSig) {
+    workSig = sig;
+    $("works").replaceChildren(...all.map((p, n) => {
+      const b = rise(document.createElement("button"), n);
+      b.className += " tile";
+      b.dataset.key = p.key;
+      b.ariaLabel = p.title;
+      b.appendChild(pagePic(p));
+      b.insertAdjacentHTML("beforeend", `<span class="name"></span>`);
+      b.lastElementChild.textContent = workName(p);
+      b.onclick = () => {
+        if (pageKey(p) === s.want) return toast(s.want === s.shown ? "フレームにはもうこの絵が出ています" : "この絵に替えています");
+        act(`/api/page?key=${p.key}`, null, (st) => { st.mode = "gallery"; st.msg = 0; st.want = pageKey(p); });
+      };
+      return b;
+    }));
+  }
+  for (const b of $("works").children) {
+    const p = all.find((q) => q.key === b.dataset.key);
+    if (!p) continue;
+    b.classList.toggle("here", on && pageKey(p) === s.want);
+    b.classList.toggle("stale", !!p.stale);  // an older version the frame leaves out of the turns
+  }
+}
+$("galPlay").onclick = () => act("/api/mode?m=gallery", "名画を順番に表示", (st) => {
+  st.mode = "gallery";
+  st.msg = 0;
+  const p = works()[0];
+  if (p) st.want = pageKey(p);
+});
+
+// ------------------------------------------------------------------ 相册
+// The same two rows: a tap shows a photo (switching the frame to photos); 选择 picks photos to
+// delete. The last tile adds photos while there is room.
+let photoPick = null;
+function renderAlbum() {
+  const n = s.photos.length, picking = !!photoPick, other = n - turnPhotos().length;
+  $("aHead").hidden = picking;
+  $("aPickHead").hidden = !picking;
+  // photos of the other shape stay listed (and deletable); the count says how many
+  const of = other ? ` · うち${ORI(!LAND)}向き${other}枚` : "";
+  $("albumSub").textContent = !n ? "写真は電子ペーパーの6色に変換されます" : s.room > 0 ? `${n}枚${of} · あと${s.room}枚`
+    : `${n}枚${of} · いっぱいです。削除すると追加できます`;
+  $("aPick").hidden = !n;
+  $("albumEmpty").hidden = !!n;
+  $("grid").hidden = !n;
+  const sig = s.tag + "|" + s.photos.map((id) => id + (photoLand(id) ? "l" : "")).join() + "|" + (s.room > 0 && !picking) + LAND;  // another frame: other pictures
+  if (sig !== gridSig) {
+    gridSig = sig;
+    const tiles = s.photos.map((id, k) => {
+      const b = rise(document.createElement("button"), k);
+      b.className += " tile";
+      b.dataset.id = id;
+      b.ariaLabel = "写真";
+      const other = !fits(id);
+      b.classList.toggle("other", other);
+      b.innerHTML = `<span class="pic">${other ? `<i class="ori">${ORI(photoLand(id))}</i>` : ""}<img data-photo="${id}" alt=""></span>`;
+      if (other) b.ariaLabel = `写真（${ORI(photoLand(id))}向き）`;
+      b.onclick = () => {
+        if (photoPick) {
+          photoPick.has(id) ? photoPick.delete(id) : photoPick.add(id);
+          return renderAlbum();
+        }
+        if (!fits(id)) return toast(`この写真は${ORI(photoLand(id))}向き用です`);
+        if ("photo:" + id === s.want) return toast(s.want === s.shown ? "フレームにはもうこの写真が出ています" : "この写真に替えています");
+        act(`/api/show?id=${id}`, null, (st) => { st.mode = "photos"; st.msg = 0; st.want = "photo:" + id; st.current = id; });
+      };
+      return b;
+    });
+    if (s.room > 0 && !picking) {
+      const add = document.createElement("button");
+      add.className = "tile add";
+      add.ariaLabel = "写真を追加";
+      add.innerHTML = '<span class="pic">+</span>';
+      add.onclick = () => $("file").click();
+      tiles.push(add);
+    }
+    $("grid").replaceChildren(...tiles);
+  }
+  // new tiles, and the ones a dropped link or a busy frame left waiting
+  if (T.linkState() === "open") hydratePhotos($("grid"));
+  for (const b of $("grid").children) {
+    if (!b.dataset.id) continue;
+    const id = +b.dataset.id;
+    b.classList.toggle("here", s.mode === "photos" && "photo:" + id === s.want);
+    b.classList.toggle("chosen", picking && photoPick.has(id));
+  }
+  $("grid").classList.toggle("picking", picking);
+  if (picking) {
+    $("aPickSub").innerHTML = `<b>${photoPick.size}</b>枚を選択中`;
+    $("aAll").textContent = photoPick.size === n ? "すべて解除" : "すべて選択";
+    $("aDel").disabled = !photoPick.size;
+  }
+}
+$("aPick").onclick = () => { photoPick = new Set(); renderAlbum(); };
+$("aAll").onclick = () => { photoPick = photoPick.size === s.photos.length ? new Set() : new Set(s.photos); renderAlbum(); };
+$("aDone").onclick = () => { photoPick = null; renderAlbum(); };
+$("aDel").onclick = async () => {
+  const ids = [...photoPick];
+  if (!ids.length || !confirm(`この${ids.length}枚の写真を削除しますか？`)) return;
+  photoPick = null;
+  epoch++;
+  s.photos = s.photos.filter((x) => !ids.includes(x));  // gone from the page at once
+  render();
+  let failed = 0;
+  for (const id of ids) { try { await api(`/api/delete?id=${id}`, { method: "POST" }); } catch { failed++; } }
+  toast(failed ? `${failed}枚を削除できませんでした` : `${ids.length}枚を削除しました`);
+  epoch++;
+  refresh();
+};
+$("addEmpty").onclick = () => $("file").click();
+
+// ------------------------------------------------------------------ 留言
+// A message drawn here at the panel's size: typed text set in one of three layouts and/or
+// handwriting on top, in the panel's own inks. Every pixel is put to the nearest of the inks in
+// use (no dithering), so type and strokes stay solid. The frame shows it over the photos or
+// pages for a while, then goes back.
+const INKS = [  // palette index (epd.js order), the colour drawn with here, the swatch's name
+  { i: 0, rgb: [0, 0, 0], name: "黒" }, { i: 3, rgb: [210, 0, 0], name: "赤" },
+  { i: 4, rgb: [0, 0, 210], name: "青" }, { i: 5, rgb: [0, 130, 0], name: "緑" },
+  { i: 2, rgb: [255, 225, 0], name: "黄" },
+];
+const RGB = { 1: [255, 255, 255] };
+for (const k of INKS) RGB[k.i] = k.rgb;
+const css = (i) => `rgb(${RGB[i].join()})`;
+const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "Source Han Serif JP", "Songti SC", "STSong", serif';
+const SANS = '-apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "PingFang SC", sans-serif';
+const NO_START = "，。、！？：；）」』”’》〉…·,.!?:;)]";
+const draft = { mode: "type", text: "", from: "", style: "note", ink: 0, penInk: 3, pen: 8, dur: "180", strokes: [] };
+try { Object.assign(draft, JSON.parse(localStorage.getItem("msgDraft") || "{}"), { mode: "type", strokes: [] }); } catch {}
+const keepDraft = () => { try { localStorage.setItem("msgDraft", JSON.stringify({ ...draft, strokes: undefined })); } catch {} };
+const mcv = document.createElement("canvas");
+mcv.width = $("msgCanvas").width = W; mcv.height = $("msgCanvas").height = H;
+const mg = mcv.getContext("2d", { willReadFrequently: true }), vg = $("msgCanvas").getContext("2d");
+let msgIdx = null, msgFrame = 0, stroke = null;
+
+// lines of text no wider than width: CJK breaks anywhere, Latin words stay whole, closing
+// punctuation never starts a line (it hangs at the end of the one before)
+function wrapText(g, text, width) {
+  const lines = [];
+  for (const para of text.split("\n")) {
+    let cur = "";
+    for (const t of para.match(/[A-Za-z0-9'’\-]+\s*|\s+|./gu) || [""]) {
+      if (cur && g.measureText(cur + t).width > width && !NO_START.includes(t[0])) {
+        lines.push(cur.trimEnd());
+        cur = t.trimStart();
+      } else cur += t;
+    }
+    lines.push(cur.trimEnd());
+    const n = lines.length;  // no single character alone on the last line: it takes one more along
+    if (n > 1 && [...lines[n - 1]].length === 1 && [...lines[n - 2]].length > 2 && !NO_START.includes(lines[n - 1])) {
+      const prev = [...lines[n - 2]];
+      lines[n - 1] = prev.pop() + lines[n - 1];
+      lines[n - 2] = prev.join("");
+    }
+  }
+  return lines;
+}
+// the largest size (max down to min, line height lh) at which the text fits the box
+function fitText(g, text, font, w, h, max, min, lh) {
+  for (let size = max; size > min; size -= 2) {
+    g.font = font(size);
+    const lines = wrapText(g, text, w);
+    if (lines.length * size * lh <= h && lines.every((l) => g.measureText(l).width <= w * 1.06)) return { size, lines };
+  }
+  g.font = font(min);
+  return { size: min, lines: wrapText(g, text, w).slice(0, Math.max(1, Math.floor(h / (min * lh)))) };
+}
+// a centred line: centred on its letters, a comma hanging at its end left out of the sum
+function centred(g, line, cx, y) {
+  const core = line.replace(new RegExp(`[${NO_START.replace(/[\]\\]/g, "\\$&")}]+$`), "");
+  g.textAlign = "left";
+  g.fillText(line, cx - g.measureText(core).width / 2, y);
+}
+const dateLine = () => { const t = new Date(); return `${t.getMonth() + 1}月${t.getDate()}日　${WD[t.getDay()]}曜日`; };
+const sign = () => (draft.from.trim() ? "—— " + draft.from.trim() : "");
+
+// Each layout is set for both shapes: the same parts in the same order, re-measured for a frame on
+// its side (800 x 480: wider lines, fewer of them, the foot closer), so nothing leaves the page.
+const LAYOUTS = {
+  // 便笺: the date and a rule in the ink at the top, the text on ruled lines, the name at the foot
+  note(g) {
+    const L = W > H, m = L ? 56 : 44, x0 = m, x1 = W - m, ink = css(draft.ink);
+    const [dateY, ruleY, top, bottom, max, min, signY] = L ? [62, 80, 106, 398, 60, 28, 448] : [78, 96, 132, 680, 64, 30, 746];
+    g.fillStyle = "#000";
+    g.font = `500 21px ${SANS}`;
+    g.textBaseline = "alphabetic";
+    g.fillText(dateLine(), x0, dateY);
+    g.fillStyle = ink;
+    g.fillRect(x0, ruleY, 56, 3);
+    g.fillStyle = "#000";
+    g.fillRect(x0 + 56, ruleY + 1, x1 - x0 - 56, 1);
+    const { size, lines } = fitText(g, draft.text, (n) => `600 ${n}px ${SERIF}`, x1 - x0, bottom - top, max, min, 1.6);
+    const pitch = Math.round(size * 1.6);
+    for (let y = top + pitch; y <= bottom; y += pitch)  // the pad's dotted lines, under every line
+      for (let x = x0; x < x1; x += 4) g.fillRect(x, y, 2, 1);
+    g.fillStyle = ink;
+    lines.forEach((l, n) => g.fillText(l, x0, top + pitch * (n + 1) - Math.round(size * .32)));
+    if (sign()) {
+      g.font = `600 30px ${SERIF}`;
+      g.textAlign = "right";
+      g.fillText(sign(), x1, signY);
+      g.textAlign = "left";
+    }
+  },
+  // 大字: the text as large as it goes, centred; the name and date small at the foot
+  big(g) {
+    const L = W > H, [tw, th, max, min, mid, signY, dateY] = L ? [W - 80, 330, 170, 36, 214, 420, 458] : [W - 60, 600, 190, 40, 400, 722, 764];
+    const { size, lines } = fitText(g, draft.text, (n) => `700 ${n}px ${SANS}`, tw, th, max, min, 1.22);
+    const pitch = size * 1.22, y0 = mid - (lines.length * pitch) / 2;
+    g.fillStyle = css(draft.ink);
+    g.textBaseline = "middle";
+    lines.forEach((l, n) => centred(g, l, W / 2, y0 + pitch * (n + .5)));
+    g.textBaseline = "alphabetic";
+    g.fillStyle = "#000";
+    g.textAlign = "center";
+    if (sign()) { g.font = `600 26px ${SANS}`; g.fillText(sign(), W / 2, signY); }
+    g.font = `500 20px ${SANS}`;
+    g.fillText(dateLine(), W / 2, dateY);
+    g.textAlign = "left";
+  },
+  // 贺卡: a double rule round the page in the ink, the text centred in mincho, the name under it
+  card(g) {
+    const ink = css(draft.ink), L = W > H;
+    const [dateY, tw, th, max, min, mid, signY] = L ? [86, W - 170, 250, 80, 28, 248, 412] : [92, W - 130, 470, 88, 30, 390, 720];
+    g.strokeStyle = ink;
+    g.lineWidth = 8;
+    g.strokeRect(26, 26, W - 52, H - 52);
+    g.lineWidth = 2;
+    g.strokeRect(41, 41, W - 82, H - 82);
+    g.fillStyle = "#000";
+    g.textAlign = "center";
+    g.font = `500 19px ${SANS}`;
+    g.fillText(dateLine(), W / 2, dateY);
+    const { size, lines } = fitText(g, draft.text, (n) => `600 ${n}px ${SERIF}`, tw, th, max, min, 1.5);
+    const pitch = size * 1.5, y0 = mid - (lines.length * pitch) / 2;
+    g.fillStyle = ink;
+    g.textBaseline = "middle";
+    lines.forEach((l, n) => centred(g, l, W / 2, y0 + pitch * (n + .5)));
+    g.textBaseline = "alphabetic";
+    g.textAlign = "center";
+    if (sign()) { g.font = `600 30px ${SERIF}`; g.fillText(sign(), W / 2, signY); }
+    g.textAlign = "left";
+  },
+};
+
+function drawStroke(g, st) {
+  const p = st.pts;
+  g.strokeStyle = g.fillStyle = css(st.ink);
+  g.lineWidth = st.w;
+  g.lineCap = g.lineJoin = "round";
+  if (p.length < 3) {  // a dot
+    g.beginPath();
+    g.arc(p[0][0], p[0][1], st.w / 2, 0, 7);
+    g.fill();
+    return;
+  }
+  g.beginPath();
+  g.moveTo(p[0][0], p[0][1]);
+  for (let k = 1; k < p.length - 1; k++)  // through the midpoints: smooth, no corners
+    g.quadraticCurveTo(p[k][0], p[k][1], (p[k][0] + p[k + 1][0]) / 2, (p[k][1] + p[k + 1][1]) / 2);
+  g.lineTo(p[p.length - 1][0], p[p.length - 1][1]);
+  g.stroke();
+}
+
+const hasMsg = () => !!draft.text.trim() || draft.strokes.length > 0;
+function composeMsg() {
+  mg.fillStyle = "#fff";
+  mg.fillRect(0, 0, W, H);
+  if (draft.text.trim()) LAYOUTS[draft.style](mg);
+  for (const st of draft.strokes) drawStroke(mg, st);
+  // An edge pixel is part ink, part white: find the ink whose blend with white it lies on (not
+  // just the nearest colour - a pink edge of red type is nearer yellow), then take whichever of
+  // the two it is closer to.
+  const inks = [...new Set([0, draft.ink, ...draft.strokes.map((st) => st.ink)])].map((i) => {
+    const v = [255 - RGB[i][0], 255 - RGB[i][1], 255 - RGB[i][2]];
+    return { i, v, n: v[0] * v[0] + v[1] * v[1] + v[2] * v[2] };
+  });
+  const d = mg.getImageData(0, 0, W, H).data, idx = new Uint8Array(W * H);
+  for (let k = 0, o = 0; k < idx.length; k++, o += 4) {
+    const p0 = 255 - d[o], p1 = 255 - d[o + 1], p2 = 255 - d[o + 2];
+    if (p0 + p1 + p2 < 6) { idx[k] = 1; continue; }
+    let best = 1, bd = Infinity, ba = 0;
+    for (const ink of inks) {
+      const a = Math.min(1, Math.max(0, (p0 * ink.v[0] + p1 * ink.v[1] + p2 * ink.v[2]) / ink.n));
+      const e = (p0 - a * ink.v[0]) ** 2 + (p1 - a * ink.v[1]) ** 2 + (p2 - a * ink.v[2]) ** 2;
+      if (e < bd) { bd = e; best = ink.i; ba = a; }
+    }
+    idx[k] = ba >= 0.5 ? best : 1;
+  }
+  msgIdx = idx;
+  vg.putImageData(new ImageData(preview(idx), W, H), 0, 0);
+  $("msgSend").disabled = !hasMsg();
+}
+// on the next frame (or soon, where frames stall: a tab in the background)
+function paintMsg() {
+  if (msgFrame) return;
+  msgFrame = 1;
+  const run = () => { if (msgFrame) { msgFrame = 0; composeMsg(); } };
+  requestAnimationFrame(run);
+  setTimeout(run, 80);
+}
+
+// the controls
+function seg(id, key, after) {
+  const el = $(id);
+  const mark = () => el.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === String(draft[key])));
+  el.onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    draft[key] = key === "pen" ? +b.dataset.v : b.dataset.v;
+    mark();
+    keepDraft();
+    after?.();
+    paintMsg();
+  };
+  mark();
+  return mark;
+}
+function msgTools() {
+  const drawing = draft.mode === "draw";
+  $("typeTools").hidden = drawing;
+  $("drawTools").hidden = !drawing;
+  $("glass").classList.toggle("pen", drawing);
+  for (const b of $("msgInk").children) b.hidden = !drawing && b.dataset.i === "2";  // no yellow type on white
+  markInk();
+}
+seg("msgMode", "mode", msgTools);
+seg("msgStyle", "style");
+seg("msgPen", "pen");
+seg("msgFor", "dur");
+$("msgInk").replaceChildren(...INKS.map((k) => {
+  const b = document.createElement("button");
+  b.dataset.i = k.i;
+  b.style.setProperty("--c", `rgb(${PALETTE[k.i].join()})`);
+  b.ariaLabel = b.title = k.name;
+  b.onclick = () => { draft[inkKey()] = k.i; markInk(); keepDraft(); paintMsg(); };
+  return b;
+}));
+// the swatches colour the type while typing and the pen while writing by hand
+const inkKey = () => (draft.mode === "draw" ? "penInk" : "ink");
+function markInk() { for (const b of $("msgInk").children) b.classList.toggle("on", +b.dataset.i === draft[inkKey()]); }
+markInk();
+msgTools();
+$("msgText").value = draft.text;
+$("msgFrom").value = draft.from;
+$("msgText").oninput = (e) => { draft.text = e.target.value; keepDraft(); paintMsg(); };
+$("msgFrom").oninput = (e) => { draft.from = e.target.value; keepDraft(); paintMsg(); };
+$("msgUndo").onclick = () => { draft.strokes.pop(); paintMsg(); };
+$("msgWipe").onclick = () => { draft.strokes = []; paintMsg(); };
+
+// handwriting, straight onto the picture (in panel pixels)
+const cv = $("msgCanvas");
+const at = (e) => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * W / b.width, (e.clientY - b.top) * H / b.height]; };
+cv.onpointerdown = (e) => {
+  if (draft.mode !== "draw") return;
+  e.preventDefault();
+  try { cv.setPointerCapture(e.pointerId); } catch {}
+  stroke = { ink: draft.penInk, w: draft.pen, pts: [at(e)] };
+  draft.strokes.push(stroke);
+  paintMsg();
+};
+cv.onpointermove = (e) => {
+  if (!stroke) return;
+  const evs = e.getCoalescedEvents?.() || [];
+  for (const ev of evs.length ? evs : [e]) stroke.pts.push(at(ev));
+  paintMsg();
+};
+cv.onpointerup = cv.onpointercancel = () => { stroke = null; };
+
+$("msgSend").onclick = async () => {
+  if (!hasMsg()) return toast("何か書いてください");
+  composeMsg();
+  const min = draft.dur === "today" ? Math.max(10, Math.round((new Date().setHours(24, 0, 0, 0) - Date.now()) / 60000)) : +draft.dur;
+  const fd = new FormData();
+  fd.append("frame", new Blob([pack(msgIdx, W, H)]), "frame.bin");
+  veil(true, "送信中…");
+  // a busy frame must not hang the page; Bluetooth needs longer than Wi-Fi did for a frame
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 120000);
+  try {
+    // the shape it was written for: the frame refuses it (409) if its orientation changed meanwhile
+    await api(`/api/message?min=${min}&land=${LAND ? 1 : 0}`, { method: "POST", body: fd, signal: stop.signal,
+      onProgress: (f) => veil(true, `送信中… ${Math.round(f * 100)}%`) });
+    toast("伝言を送りました。まもなく表示されます");
+  } catch (e) { toast("送れませんでした：" + (e.name === "AbortError" ? "フレームから応答がありません" : e.message)); }
+  clearTimeout(timer);
+  veil(false);
+  refresh();
+};
+const endMsg = () => act("/api/msgend", "伝言を下げました", (st) => { st.msg = 0; });
+function renderMsg() {}  // its state is in the caption over the panel (renderNow)
+paintMsg();
+
+// ------------------------------------------------------------------ 画画
+// The 画板 keeps its drawing in this browser and leaves a picture of it here (drawThumb)
+// the 画帳 keeps a drawing per shape: only the one for the frame's orientation is shown
+const drawKey = () => (LAND ? "drawThumbL" : "drawThumb");
+function renderDraw() {
+  if (!$("drawer").hidden) return;  // drawn over: it renders once the 画帳 closes
+  const on = !!s?.msg && s.msgKind === "draw";
+  $("drawSub").textContent = on ? (s.msgUntil ? `フレームにあなたの絵を ${s.msgUntil} まで表示しています。` : "フレームにあなたの絵を表示し続けています。")
+    : "";
+  $("drawLive").hidden = !on;
+  let pic = "";
+  try { pic = localStorage.getItem(drawKey()) || ""; } catch {}
+  if ($("drawPic").getAttribute("src") !== pic) $("drawPic").src = pic;
+  $("drawPic").hidden = !pic;
+  $("drawEmpty").hidden = !!pic;
+  $("drawOpen").textContent = pic ? "続きを描く" : "画帳を開く";
+  $("drawNew").hidden = !pic;
+}
+$("drawLive").onclick = () => act("/api/msgend", "絵を下げました", (st) => { st.msg = 0; });
+addEventListener("storage", (e) => { if (e.key === drawKey() && s) renderDraw(); });
+// The 画板 (draw.html) opens over this page in an iframe, not as a page of its own: leaving this
+// document would drop the Bluetooth link, and a new page could not open it again without a tap.
+// It reaches the frame through window.epaper (transport.js) and comes back with closeDraw().
+// The phone's back button closes it too (a history entry of its own).
+function openDraw(hash = "") {
+  if (!$("drawer").hidden) return;
+  const f = document.createElement("iframe");
+  f.src = "draw.html" + hash;
+  f.title = "画帳";
+  $("drawer").replaceChildren(f);
+  $("drawer").hidden = false;
+  f.onload = () => f.focus();  // so ⌘Z and the pen go to the 画板 at once
+  history.pushState({ ...(history.state || {}), draw: 1 }, "", location.hash);
+}
+function shutDraw() {
+  if ($("drawer").hidden) return;
+  $("drawer").replaceChildren();
+  $("drawer").hidden = true;
+  renderDraw();  // the drawing it left behind (drawThumb)
+}
+function closeDraw() { history.state?.draw ? history.back() : shutDraw(); }  // popstate then shuts it
+window.openDraw = openDraw;
+window.closeDraw = closeDraw;
+addEventListener("popstate", () => { if (!history.state?.draw) shutDraw(); });
+for (const a of document.querySelectorAll("a[data-draw]")) a.onclick = (e) => { e.preventDefault(); openDraw(a.dataset.draw); };
+
+// ------------------------------------------------------------------ 设置
+// The things set once and left alone: how long each picture stays, when the day's paper comes,
+// and how the frame is doing. Choices act at once, like everywhere else on the page.
+const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const dbm = (v) => String(v).replace("-", "−");
+// the display's last error, as the gateway reports it, in words
+const ERRS = { "display not found": "画面が見つからない", "connect failed": "接続失敗", "no display service": "画面の応答なし",
+  "subscribe failed": "画面の応答なし", "begin failed": "画面の応答なし", "send failed": "転送中断", "commit failed": "書き換え未完了" };
+const jaErr = (e) => ERRS[e] || "通信エラー";
+function renderSettings() {
+  if (!$("settings").open) return;
+  renderToken();  // needs no frame: the token can be set before the first connect
+  // the wake time is the phone's own (sync.js), so it shows and changes before a connect too
+  if (document.activeElement !== $("wake")) $("wake").value = s?.wake || sync.wake();
+  $("disconnect").hidden = T.linkState() !== "open";
+  if (!s) return;
+  segRow($("flipSeg"), FLIP, ["10分", "30分", "1時間", "3時間", "6時間"], s.flip,
+    (v) => act(`/api/flip?min=${v}`, `画報を${fmt(v)}ごとにめくります`, (st) => { st.flip = v; }));
+  segRow($("artSeg"), ART, ["30分", "1時間", "3時間", "6時間", "1日"], s.artFlip || 60,
+    (v) => act(`/api/flip?art=1&min=${v}`, `名画を${fmt(v)}ごとに替えます`, (st) => { st.artFlip = v; }));
+  segRow($("intSeg"), EVERY, ["30分", "1時間", "3時間", "6時間", "半日", "1日"], s.interval,
+    (v) => act(`/api/interval?min=${v}`, `写真を${fmt(v)}ごとに替えます`, (st) => { st.interval = v; }));
+  $("lFlip").classList.toggle("live", s.mode === "paper");  // the one the frame follows now
+  $("lArt").classList.toggle("live", s.mode === "gallery");
+  $("lInt").classList.toggle("live", s.mode === "photos");
+  // 新闻来源: NHK to read at home; for showing the frame in public, news whose licence allows it
+  segRow($("newsSeg"), ["nhk", "open"], ["NHK", "オープン"], s.news === "open" ? "open" : "nhk",
+    (v) => act(`/api/news?src=${v}`, v === "open" ? "ニュースをオープンライセンスの出典に切り替えました" : "ニュースを NHK に戻しました", (st) => { st.news = v; }));
+  // the phone does the daily download now, so it happens when this page is open after that time
+  $("wakeHint").textContent = !s.canRegen ? "画報と名画は GitHub からダウンロードします。トークンを保存してください。"
+    : (s.news === "open" ? "各面に出典を載せているので、人前で展示できます。" : "8時以降にすると、新しい版を作ってから替えます。")
+      + "この時刻を過ぎてからこの画面を開くと、フレームに届けます。";
+  const ed = /版$/.test(editionText()) ? editionText() : "未ダウンロード";
+  $("setEdition").innerHTML = `${ed}<br>${paperPages().length}面 · 名画${works().length}点`;  // two lines: it does not fit one
+  // 向き: switching to the side leaves 画報 and 名画 (the frame changes to photos), and ends a message of the other shape
+  segRow($("landSeg"), [0, 1], ["縦", "横"], s.land ? 1 : 0, (v) => {
+    if (!!v === !!s.land) return;
+    const leave = v && (s.mode === "paper" || s.mode === "gallery");
+    act(`/api/orient?land=${v}`, v ? (leave ? "横向きにしました。写真を表示します" : "横向きにしました") : "縦向きにしました", (st) => {
+      st.land = !!v;
+      if (leave) st.mode = "photos";
+      if (isMsg(st.want) && !!st.msgLand !== !!v) st.msg = 0;
+    });
+  });
+  const d = s.display;
+  let disp = !d ? (s.phase ? "書き換え中" : "フレームに直結")
+    : d.online ? `<b>接続済み</b> · 電波 ${d.rssi >= -62 ? "強" : d.rssi >= -75 ? "中" : "弱"} ${dbm(d.rssi)} dBm`
+    : `<span class="bad">未接続</span>${d.seen ? ` · 最終通信 ${d.seen}` : ""}`;
+  if (d?.error) disp += `<span class="warn">前回：${jaErr(d.error)}</span>`;
+  $("setDisplay").innerHTML = disp;
+  const n = s.photos.length;
+  $("setRoom").textContent = `アルバム ${n}枚 · ` + (s.room > 0 ? `あと${s.room}枚` : "いっぱい");
+}
+// The GitHub token (fine-grained: this one repository, Contents read, Actions read and write) is
+// pasted once and kept in this browser only (gh.js). It is never put back into the field, so it
+// cannot be read off the screen; the placeholder says whether one is kept.
+// (the field's value is left alone here: statuses re-render the sheet while one is being pasted)
+function renderToken() {
+  const has = !!gh.token();
+  $("ghTok").placeholder = has ? "保存済み（替えるときは貼り付け）" : "トークンを貼り付け";
+  $("ghDel").hidden = !has;
+}
+$("ghSave").onclick = async () => {
+  const t = $("ghTok").value.trim();
+  if (!t) return toast(gh.token() ? "新しいトークンを貼り付けてください" : "トークンを貼り付けてください");
+  const prev = gh.token();
+  gh.setToken(t);
+  $("ghTok").value = "";
+  renderToken();
+  $("ghSave").disabled = true;
+  try {
+    await gh.test();
+    toast("GitHub に接続できました");
+    // the paper can come now: fetch it if the frame is in reach
+    if (T.linkState() === "open") Promise.resolve().then(() => sync.run()).catch(() => {});
+  } catch (e) {
+    // a token GitHub refuses (401, or no access to the repository) is not kept: every sync after
+    // it would fail. A network error proves nothing, so that one stays.
+    if (/無効|アクセスできません/.test(e?.message || "")) { gh.setToken(prev); renderToken(); }
+    toast(e.message || "GitHub に接続できません");
+  }
+  $("ghSave").disabled = false;
+  refreshSoon();  // canRegen follows the token
+};
+$("ghDel").onclick = () => {
+  if (!confirm("GitHub トークンをこの端末から削除しますか？")) return;
+  gh.setToken("");
+  $("ghTok").value = "";
+  renderToken();
+  toast("トークンを削除しました");
+  refreshSoon();
+};
+$("ghTok").onkeydown = (e) => { if (e.key === "Enter") $("ghSave").click(); };
+$("setOpen").onclick = () => { $("settings").showModal(); renderSettings(); };
+$("setDone").onclick = () => $("settings").close();
+$("settings").onclick = (e) => { if (e.target === $("settings")) $("settings").close(); };  // the backdrop, on a large screen
+$("wake").onchange = (e) => {
+  const v = e.target.value;
+  if (!/^\d\d:\d\d$/.test(v) || v === (s?.wake || sync.wake())) return;
+  // kept on the phone (sync.js decides when the daily download runs), so no frame is needed:
+  // /api/wake through T.api would fail with no link
+  sync.setWake(v);
+  if (s) s.wake = v;
+  toast(`毎日 ${+v.slice(0, 2)}:${v.slice(3)} に画報を更新`);
+  try { T.notify(); } catch {}
+  refreshSoon();
+};
+
+// ------------------------------------------------------------------ status
+function render() { if (!!s.land !== LAND) setLand(!!s.land); thumbsChanged(); renderNow(); renderSrc(); renderPaper(); renderAlbum(); renderGallery(); renderMsg(); renderDraw(); renderSettings(); }
+
+// ------------------------------------------------------------------ photo editor
+const crop = $("crop"), cx = crop.getContext("2d");
+crop.width = W; crop.height = H;
+let queue = [], total = 0, img = null, zoom = 1, ox = 0, oy = 0, processed = null, showingPreview = false;
+
+$("file").onchange = (e) => { queue = [...e.target.files]; total = queue.length; e.target.value = ""; nextFile(); };
+
+async function nextFile() {
+  const f = queue.shift();
+  if (!f) { if ($("editor").open) $("editor").close(); return; }
+  img = await createImageBitmap(f, { imageOrientation: "from-image" });
+  zoom = 1; ox = 0; oy = 0;
+  $("zoom").value = 1; $("fitAll").checked = false;
+  $("edPhoto").textContent = total > 1 ? `${total - queue.length} / ${total} 枚` : "写真を調整";
+  $("cancel").textContent = queue.length ? "スキップ" : "キャンセル";
+  edited();
+  if (!$("editor").open) $("editor").showModal();
+}
+
+function geometry() {
+  // cover the W x H frame (or, with 完整显示, fit inside it), then the user's zoom and drag
+  const cover = Math.max(W / img.width, H / img.height), fit = Math.min(W / img.width, H / img.height);
+  const sc = ($("fitAll").checked ? fit : cover) * zoom;
+  const dw = img.width * sc, dh = img.height * sc;
+  const mx = Math.max(0, (dw - W) / 2), my = Math.max(0, (dh - H) / 2);
+  ox = Math.min(mx, Math.max(-mx, ox)); oy = Math.min(my, Math.max(-my, oy));
+  return { x: (W - dw) / 2 + ox, y: (H - dh) / 2 + oy, w: dw, h: dh };
+}
+function draw(ctx = cx) {
+  const g = geometry();
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, W, H);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, g.x, g.y, g.w, g.h);
+}
+function edited() { processed = null; showingPreview = false; $("previewBtn").textContent = "仕上がりを見る"; draw(); }
+
+let drag = null;
+$("cropBox").onpointerdown = (e) => { drag = { x: e.clientX, y: e.clientY, ox, oy }; e.currentTarget.setPointerCapture(e.pointerId); };
+$("cropBox").onpointermove = (e) => {
+  if (!drag) return;
+  const k = W / crop.clientWidth;
+  ox = drag.ox + (e.clientX - drag.x) * k; oy = drag.oy + (e.clientY - drag.y) * k;
+  edited();
+};
+$("cropBox").onpointerup = () => { drag = null; };
+$("zoom").oninput = (e) => { zoom = +e.target.value; edited(); };
+$("fitAll").onchange = edited;
+$("cancel").onclick = () => nextFile();
+
+// Faces via MediaPipe (loaded from the internet on first use), so skin keeps its tone; none if it can't load
+let detector;
+async function findFaces(canvas) {
+  try {
+    if (detector === undefined) {
+      const v = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs");
+      const files = await v.FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+      detector = await v.FaceDetector.createFromOptions(files, {
+        baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite" },
+        runningMode: "IMAGE", minDetectionConfidence: 0.6 });
+    }
+    return detector.detect(canvas).detections.map((d) => {
+      const b = d.boundingBox; return [b.originX, b.originY, b.width, b.height];
+    });
+  } catch (e) {
+    console.warn("face detection unavailable", e); detector = null; return [];
+  }
+}
+
+async function process() {
+  if (processed) return processed;
+  veil(true, "電子ペーパーの6色に変換中…");
+  await new Promise((r) => setTimeout(r, 30));
+  const off = new OffscreenCanvas(W, H), octx = off.getContext("2d");
+  draw(octx);
+  const faces = await findFaces(off);
+  // Photos: the colour fit without the extra face lift and with half the brightening (the user's
+  // pick "B" of 2026-11-29: with the defaults a selfie's faces were lifted to the white ink,
+  // which reads grey-blue on the panel; the earlier dithering was no better).
+  processed = { idx: convert(octx.getImageData(0, 0, W, H).data, W, H, faces, PHOTO_FIT), faces };
+  veil(false);
+  return processed;
+}
+
+async function showPreview() {
+  const { idx } = await process();
+  cx.putImageData(new ImageData(preview(idx), W, H), 0, 0);
+  showingPreview = true;
+  $("previewBtn").textContent = "元の写真を見る";
+}
+$("previewBtn").onclick = () => (showingPreview ? edited() : showPreview());
+
+$("upload").onclick = async () => {
+  const { idx } = await process();
+  // the album's thumbnail: 120 x 200 upright, 200 x 120 on its side
+  const [tw, th] = LAND ? [200, 120] : [120, 200];
+  const big = new OffscreenCanvas(W, H), small = new OffscreenCanvas(tw, th);
+  big.getContext("2d").putImageData(new ImageData(preview(idx), W, H), 0, 0);
+  small.getContext("2d").drawImage(big, 0, 0, tw, th);
+  const fd = new FormData();
+  fd.append("frame", new Blob([pack(idx, W, H)]), "frame.bin");
+  fd.append("thumb", await small.convertToBlob({ type: "image/jpeg", quality: 0.8 }), "thumb.jpg");
+  veil(true, "アップロード中…");
+  try {
+    await api(`/api/upload?land=${LAND ? 1 : 0}`, { method: "POST", body: fd,  // the photo keeps its shape
+      onProgress: (f) => veil(true, `アップロード中… ${Math.round(f * 100)}%`) });
+    toast(s?.mode === "photos" ? "アップロードしました。まもなく表示されます" : "アルバムに追加しました");
+  } catch (e) { toast("アップロード失敗：" + e.message); }
+  veil(false);
+  await refresh();
+  nextFile();
+};
+
+// The frame turned (from 設定 here, or another phone): every canvas for the frame takes the new
+// shape. Handwriting is dropped (its strokes were placed on the old one); typed text stays and is
+// set again in the new layout. A photo being cropped starts over at its whole picture.
+function setLand(on) {
+  LAND = on;
+  [W, H] = on ? [800, 480] : [480, 800];
+  document.documentElement.dataset.land = on ? "1" : "0";
+  try { localStorage.setItem("frameLand", on ? "1" : "0"); } catch {}
+  mcv.width = $("msgCanvas").width = W;
+  mcv.height = $("msgCanvas").height = H;
+  draft.strokes = [];
+  stroke = null;
+  paintMsg();
+  crop.width = W;
+  crop.height = H;
+  zoom = 1; ox = 0; oy = 0;
+  $("zoom").value = 1;
+  if (img) edited();
+  for (const p of $("layers").children) p.classList.toggle("odd", p.dataset.land !== (on ? "1" : "0"));
+  gridSig = "";  // the album's tiles change shape and marks
+  if (on && !shownOnSide(source)) go("album");
+}
+
+go(location.hash.slice(1));
+addEventListener("hashchange", () => go(location.hash.slice(1)));
+// a reload while the 画帳 was open left its history entry behind; the iframe is gone
+if (history.state?.draw) history.replaceState({ ...history.state, draw: undefined }, "", location.hash);
+linkView(T.linkState());
+refresh();
+// the app shell from the cache when offline or on a weak signal (sw.js never touches GitHub)
+if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>

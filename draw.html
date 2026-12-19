@@ -1,0 +1,1000 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="画帳">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#e3e8eb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15171a" media="(prefers-color-scheme: dark)">
+<!-- the same policy as index.html: GitHub Pages cannot send headers -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://cdn.jsdelivr.net https://storage.googleapis.com; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'">
+<title>画帳 · 電子ペーパーフレーム</title>
+<style>
+  :root {
+    /* the control page's colours: the panel's cool ground, raised white, ink, hairlines, its red */
+    --paper: #e3e8eb; --raised: #f3f5f6; --ink: #1f2226; --mute: #5d666c; --line: #c5ced2; --red: #943524;
+    --stage: #e3e8eb; --bezel: #232427; --hover: rgba(31, 34, 38, .06);
+    --sans: -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "PingFang SC", sans-serif;
+    --serif: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "Source Han Serif JP", "Songti SC", serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --paper: #15171a; --raised: #1e2124; --ink: #e4e8ea; --mute: #98a2a8; --line: #30353a; --red: #dc7660;
+            --stage: #15171a; --bezel: #050506; --hover: rgba(228, 232, 234, .07); }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
+  body { position: fixed; inset: 0; background: var(--paper); color: var(--ink); font: 15px/1.4 var(--sans);
+         -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-text-size-adjust: 100%; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  button:disabled { opacity: .3; cursor: default; }
+  [hidden] { display: none !important; }
+  svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; display: block; }
+
+  /* landscape (an iPad held sideways, a computer): tools left, inks right; upright: both under the picture */
+  .app { position: absolute; inset: 0; display: grid;
+         grid-template: "top top top" auto "tools stage colors" minmax(0, 1fr) / auto minmax(0, 1fr) auto;
+         padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+
+  /* the masthead, as on the control page: the way back, the page's name, a red hairline, its state; a red rule */
+  .top { grid-area: top; display: flex; align-items: center; gap: 4px; height: 54px; padding: 0 10px 0 4px;
+         border-bottom: 1px solid var(--red); }
+  .back { display: grid; place-items: center; width: 34px; height: 40px; border-radius: 8px; color: var(--ink); text-decoration: none; }
+  .back svg { width: 22px; height: 22px; }
+  .back span { display: none; }
+  .title { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 12px; white-space: nowrap; overflow: hidden; }
+  .title b { font: 600 22px/1 var(--serif); letter-spacing: .08em; }
+  .title .rule { flex: none; width: 1px; align-self: stretch; margin: 15px 0; background: var(--red); }
+  .title small { font-size: 13px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; }
+  .title:has(small:empty) .rule { display: none; }
+  .ib { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 8px; }
+  .ib:not(:disabled):active, .ib:not(:disabled):hover { background: var(--hover); }
+  .zoom { min-width: 58px; height: 32px; padding: 0 10px; border-radius: 16px; font-size: 13px; color: var(--mute);
+          box-shadow: inset 0 0 0 1px var(--line); font-variant-numeric: tabular-nums; margin-right: 4px; }
+  .send { display: flex; align-items: center; gap: 7px; height: 38px; margin-left: 6px; padding: 0 16px 0 13px; border-radius: 8px;
+          background: var(--ink); color: var(--raised); font-size: 15px; font-weight: 600; white-space: nowrap; }
+  .send svg { width: 19px; height: 19px; stroke-width: 2; }
+  .vr { width: 1px; height: 24px; margin: 0 4px; background: var(--line); }
+
+  .stage { grid-area: stage; position: relative; overflow: hidden; background: var(--stage); touch-action: none; }
+  #screen { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: none; }
+  .hint { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); padding: 7px 14px; border-radius: 16px;
+          background: rgba(31, 34, 38, .78); color: #f3f5f6; font-size: 13px; white-space: nowrap; pointer-events: none;
+          opacity: 0; transition: opacity .4s; }
+  .hint.on { opacity: 1; }
+
+  .rail { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 7px; overflow-y: auto; overflow-x: hidden;
+          scrollbar-width: none; }
+  .rail::-webkit-scrollbar { display: none; }
+  .tools { grid-area: tools; border-right: 1px solid var(--line); }
+  .colors { grid-area: colors; border-left: 1px solid var(--line); }
+  .sep { flex: none; width: 28px; height: 1px; margin: 6px 0; background: var(--line); }
+
+  .tool { position: relative; flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 8px; color: var(--ink); }
+  .tool:hover { background: var(--hover); }
+  .tool.on { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+
+  .sw { flex: none; width: 36px; height: 36px; margin: 2px; border-radius: 8px; background: var(--c);
+        box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .14); image-rendering: pixelated; background-size: 6px 6px; }
+  .sw.on { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .14), 0 0 0 2px var(--raised), 0 0 0 4px var(--ink); }
+
+  /* brush size: drag along the track; the dot shows the brush as it lands on the picture */
+  .size { flex: none; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 4px; }
+  .track { position: relative; width: 34px; height: 132px; touch-action: none; cursor: pointer; }
+  .track::before { content: ""; position: absolute; left: 50%; top: 14px; bottom: 14px; width: 2px; margin-left: -1px; background: var(--line); border-radius: 1px; }
+  .knob { position: absolute; left: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: var(--raised);
+          box-shadow: 0 0 0 1.5px var(--ink); top: calc(14px + (1 - var(--t, .5)) * (100% - 28px)); }
+  .size .val { font-size: 13px; color: var(--mute); font-variant-numeric: tabular-nums; min-height: 16px; }
+  .dot { display: grid; place-items: center; width: 48px; height: 48px; }
+  .dot i { display: block; border-radius: 50%; background: var(--ink); }
+
+  @media (max-aspect-ratio: 1/1), (max-width: 700px) {
+    .app { grid-template: "top" auto "stage" minmax(0, 1fr) "colors" auto "tools" auto / minmax(0, 1fr); }
+    .rail { flex-direction: row; overflow-x: auto; overflow-y: hidden; padding: 6px 10px; border: 0; border-top: 1px solid var(--line); }
+    .sep { width: 1px; height: 28px; margin: 0 6px; }
+    .size { flex-direction: row; gap: 6px; padding: 0 0 0 4px; }
+    .track { width: 150px; height: 34px; }
+    .track::before { left: 14px; right: 14px; top: 50%; bottom: auto; width: auto; height: 2px; margin: -1px 0 0; }
+    .knob { top: 50%; left: calc(14px + var(--t, .5) * (100% - 28px)); }
+    .size .val { min-width: 24px; }
+  }
+  @media (max-width: 520px) {
+    /* a phone: all ten tools in one row, the brush size under them; the inks run on and fade at the edge */
+    .tools { flex-wrap: wrap; justify-content: center; overflow: visible; gap: 2px 0; }
+    .tools .tool { width: 35px; height: 42px; }
+    .tools .sep { display: none; }
+    .tools .size { flex-basis: 100%; justify-content: center; padding: 0; }
+    .colors { padding-right: 28px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+              mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+    .title small, .title .rule { display: none; }
+    .back span, .zoom { display: none; }
+    .send { padding: 0 13px; }
+    .send span { display: none; }
+  }
+
+  .pop { position: fixed; z-index: 20; top: calc(env(safe-area-inset-top) + 60px); right: calc(env(safe-area-inset-right) + 10px);
+         width: 300px; padding: 18px; border-radius: 10px; background: var(--raised);
+         box-shadow: 0 0 0 1px var(--line), 0 18px 50px rgba(0, 0, 0, .22); }
+  .pop b { display: block; font: 600 17px/1.3 var(--serif); }
+  .pop p { margin: 6px 0 14px; font-size: 13px; color: var(--mute); }
+  .pop canvas { display: block; width: 72px; height: 120px; float: right; margin: 0 0 8px 14px; image-rendering: pixelated;
+                box-shadow: 0 0 0 3px var(--bezel); border-radius: 1px; }
+  /* a landscape drawing: too wide to sit beside the text, so it goes above it across the popup */
+  [data-land="1"] .pop canvas { float: none; width: 100%; height: auto; aspect-ratio: 5 / 3; margin: 3px 0 16px; }
+  .seg { clear: both; display: flex; gap: 2px; }
+  .seg button { flex: 1; height: 34px; border-radius: 8px; font-size: 13px; color: var(--mute); }
+  .seg button.on { background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font-weight: 600; }
+  .go { display: block; width: 100%; height: 44px; margin-top: 14px; border-radius: 8px; background: var(--ink); color: var(--raised);
+        font-size: 15px; font-weight: 600; }
+  .shade { position: fixed; inset: 0; z-index: 19; }
+
+  .toast { position: fixed; z-index: 30; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 28px); transform: translate(-50%, 20px);
+           max-width: calc(100vw - 40px); padding: 10px 18px; border-radius: 8px; background: var(--ink); color: var(--raised);
+           font-size: 15px; opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <a class="back" id="back" href="index.html#draw" aria-label="フレームに戻る"><svg class="i" viewBox="0 0 24 24"><path d="M15 6l-6 6l6 6"/></svg><span>フレーム</span></a>
+    <div class="title"><b>画帳</b><i class="rule"></i><small id="state"></small></div>
+    <button class="zoom" id="zoomBtn" title="画面に合わせる">100%</button>
+    <button class="ib" id="undo" title="元に戻す (⌘Z)" aria-label="元に戻す" disabled><svg class="i" viewBox="0 0 24 24"><path d="M9 14l-4 -4l4 -4"/><path d="M5 10h11a4 4 0 1 1 0 8h-1"/></svg></button>
+    <button class="ib" id="redo" title="やり直す (⇧⌘Z)" aria-label="やり直す" disabled><svg class="i" viewBox="0 0 24 24"><path d="M15 14l4 -4l-4 -4"/><path d="M19 10h-11a4 4 0 1 0 0 8h1"/></svg></button>
+    <button class="ib" id="clear" title="キャンバスを消去" aria-label="キャンバスを消去"><svg class="i" viewBox="0 0 24 24"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg></button>
+    <button class="send" id="send"><svg class="i" viewBox="0 0 24 24"><path d="M10 14l11 -11"/><path d="M21 3l-6.5 18a.55 .55 0 0 1 -1 0l-3.5 -7l-7 -3.5a.55 .55 0 0 1 0 -1l18 -6.5"/></svg><span>フレームに送る</span></button>
+  </header>
+  <div class="rail tools" id="tools"></div>
+  <main class="stage" id="stage"><canvas id="screen"></canvas><div class="hint" id="hint"></div></main>
+  <div class="rail colors" id="colors"></div>
+</div>
+
+<div class="shade" id="shade" hidden></div>
+<div class="pop" id="pop" hidden>
+  <canvas id="thumb" width="480" height="800"></canvas>
+  <b>フレームに送る</b>
+  <p id="popNote">フレームにどのくらい表示しますか？ 時間が来たら画報か写真に戻ります。</p>
+  <div class="seg" id="dur"><button data-v="60">1時間</button><button data-v="180">3時間</button><button data-v="today">今日</button><button data-v="0">ずっと</button></div>
+  <button class="go" id="go">送信</button>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script type="module">
+// 画板: a drawing made for the panel, at its own pixels (480 x 800 upright, 800 x 480 when the
+// frame hangs landscape) and in nothing but its inks.
+// Every pixel holds the colour that painted it - one of the six inks, or a 50 % checker of two of
+// them (grey, pink, orange ...), still pure ink pixel by pixel - so what is drawn here is exactly
+// what the panel shows. Brush strokes come from perfect-freehand (pressure from an Apple Pencil,
+// or from speed for a finger or mouse) and are cut to whole pixels; the pencil, eraser and shapes
+// stamp round pixel brushes; the bucket fills a region of one colour. The drawing is kept in this
+// browser, and sent to the frame like a 留言 (/api/message). The 画帳 runs inside index.html (an
+// iframe over it), which holds the Bluetooth link: everything for the frame goes through
+// parent.epaper (transport.js). Opened on its own it can still draw, but not send.
+import { PALETTE, pack } from "./epd.js";
+import { getStroke, getStrokePoints } from "./freehand.js";
+
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------- the frame's orientation
+// The frame's setting decides the shape (縦 480 x 800 or 横 800 x 480), read once at start-up:
+// a drawing cannot change shape halfway. It comes from the status the main page already holds
+// (no Bluetooth round trip); with no frame linked, or opened on its own, the last shape seen
+// stands in, so a draft is still opened at the shape it was made in.
+const host = parent !== window ? parent.epaper : null;  // transport.js, in index.html
+const LAND = (() => {
+  let last = false;
+  try { last = localStorage.getItem("drawLand") === "1"; } catch {}
+  const land = host?.status()?.land;
+  if (typeof land !== "boolean") return last;
+  try { localStorage.setItem("drawLand", land ? "1" : "0"); } catch {}
+  return land;
+})();
+// back to the main page: close the iframe there (a link would load index.html inside it)
+$("back").onclick = (e) => { if (parent !== window && parent.closeDraw) { e.preventDefault(); parent.closeDraw(); } };
+const W = LAND ? 800 : 480, H = LAND ? 480 : 800, N = W * H;
+document.documentElement.dataset.land = LAND ? "1" : "0";
+
+// ---------------------------------------------------------------- colours
+// id -> the inks on even and odd squares ((x + y) & 1); ids 0-5 are the inks themselves (epd.js order)
+const COLORS = [];
+["黒", "白", "黄", "赤", "青", "緑"].forEach((name, i) => { COLORS[i] = { a: i, b: i, name }; });
+const SOLID = [0, 1, 3, 2, 4, 5];  // as the swatches show them: 黑 白 红 黄 蓝 绿
+const MIXES = [["灰色", 0, 1], ["茶色", 3, 0], ["ピンク", 3, 1], ["オレンジ", 3, 2], ["紫", 3, 4], ["空色", 4, 1], ["薄緑", 5, 1], ["黄緑", 5, 2]];
+MIXES.forEach(([name, a, b], k) => { COLORS[6 + k] = { a, b, name }; });
+const WHITE = 1;
+const INK = new Uint8Array(COLORS.length * 2);  // id * 2 + parity -> ink
+COLORS.forEach((c, id) => { INK[id * 2] = c.a; INK[id * 2 + 1] = c.b; });
+const PIX = new Uint32Array(PALETTE.map(([r, g, b]) => ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0));  // RGBA, little-endian
+
+// ---------------------------------------------------------------- tools
+const ICONS = {
+  pencil: '<path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/>',
+  pen: '<path d="M14 6l7 7l-4 4"/><path d="M5.828 18.172a2.828 2.828 0 0 0 4 0l10.586 -10.586a2 2 0 0 0 0 -2.829l-1.171 -1.171a2 2 0 0 0 -2.829 0l-10.586 10.586a2.828 2.828 0 0 0 0 4"/><path d="M4 20l1.768 -1.768"/>',
+  brush: '<path d="M3 21v-4a4 4 0 1 1 4 4h-4"/><path d="M21 3a16 16 0 0 0 -12.8 10.2"/><path d="M21 3a16 16 0 0 1 -10.2 12.8"/><path d="M10.6 9a9 9 0 0 1 4.4 4.4"/>',
+  marker: '<path d="M3 19h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M12.5 5.5l4 4"/><path d="M4.5 13.5l4 4"/><path d="M21 15v4h-8l4 -4l4 0"/>',
+  spray: '<path d="M4 12a2 2 0 0 1 2 -2h4a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2l0 -7"/><path d="M6 10v-4a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v4"/><path d="M15 7h.01"/><path d="M18 9h.01"/><path d="M18 5h.01"/><path d="M21 3h.01"/><path d="M21 7h.01"/><path d="M21 11h.01"/><path d="M10 7h1"/>',
+  eraser: '<path d="M19 20h-10.5l-4.21 -4.3a1 1 0 0 1 0 -1.41l10 -10a1 1 0 0 1 1.41 0l5 5a1 1 0 0 1 0 1.41l-9.2 9.3"/><path d="M18 13.3l-6.3 -6.3"/>',
+  fill: '<path d="M5 16l1.465 1.638a2 2 0 1 1 -3.015 .099l1.55 -1.737"/><path d="M13.737 9.737c2.299 -2.3 3.23 -5.095 2.081 -6.245c-1.15 -1.15 -3.945 -.217 -6.244 2.082c-2.3 2.299 -3.231 5.095 -2.082 6.244c1.15 1.15 3.946 .218 6.245 -2.081"/><path d="M7.492 11.818c.362 .362 .768 .676 1.208 .934l6.895 4.047c1.078 .557 2.255 -.075 3.692 -1.512c1.437 -1.437 2.07 -2.614 1.512 -3.692c-.372 -.718 -1.72 -3.017 -4.047 -6.895a6.015 6.015 0 0 0 -.934 -1.208"/>',
+  line: '<path d="M4 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M16 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M7.5 16.5l9 -9"/>',
+  rect: '<path d="M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14"/>',
+  ellipse: '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/>',
+};  // Tabler Icons (MIT): pencil, ballpen, brush, highlight, spray, eraser, bucket-droplet, line, square, circle
+// kind: "free" perfect-freehand outlines, "stamp" a round pixel brush along the path, "spray" dots,
+// "fill" the bucket, "shape" a line / box / ellipse dragged out
+const TOOLS = {
+  pencil: { name: "鉛筆", kind: "stamp", size: 2, min: 1, max: 16 },
+  pen: { name: "ペン", kind: "free", size: 5, min: 2, max: 28, opts: { thinning: 0.55, smoothing: 0.5, streamline: 0.4 } },
+  brush: { name: "筆", kind: "free", size: 18, min: 4, max: 72, tip: true,
+           opts: (s) => ({ thinning: 0.82, smoothing: 0.6, streamline: 0.5, easing: (t) => Math.sin((t * Math.PI) / 2),
+                           start: { taper: s * 1.2 }, end: { taper: s * 2.5 } }) },
+  marker: { name: "マーカー", kind: "free", size: 14, min: 3, max: 72, opts: { thinning: 0, smoothing: 0.5, streamline: 0.5 } },
+  spray: { name: "スプレー", kind: "spray", size: 40, min: 10, max: 140 },
+  eraser: { name: "消しゴム", kind: "stamp", size: 24, min: 2, max: 100, erase: true },
+  fill: { name: "塗りつぶし", kind: "fill" },
+  line: { name: "直線", kind: "shape", size: 4, min: 1, max: 40 },
+  rect: { name: "四角", kind: "shape", size: 4, min: 1, max: 40 },
+  ellipse: { name: "楕円", kind: "shape", size: 4, min: 1, max: 40 },
+};
+
+const prefs = { tool: "pen", color: 0, sizes: {}, dur: "0" };
+try { Object.assign(prefs, JSON.parse(localStorage.getItem("drawPrefs") || "{}")); } catch {}
+if (!TOOLS[prefs.tool]) prefs.tool = "pen";
+if (!COLORS[prefs.color]) prefs.color = 0;
+const keepPrefs = () => { try { localStorage.setItem("drawPrefs", JSON.stringify(prefs)); } catch {} };
+const sizeOf = (t) => Math.min(TOOLS[t].max, Math.max(TOOLS[t].min, prefs.sizes[t] || TOOLS[t].size));
+
+// ---------------------------------------------------------------- the picture
+let paint = new Uint8Array(N).fill(WHITE);  // colour id per pixel
+const src = document.createElement("canvas");
+src.width = W; src.height = H;
+const sg = src.getContext("2d");
+const img = sg.createImageData(W, H);
+const img32 = new Uint32Array(img.data.buffer);
+
+// the pixels in [x0, x1) x [y0, y1) onto the picture as the panel shows them
+function show(x0, y0, x1, y1) {
+  x0 = Math.max(0, x0 | 0); y0 = Math.max(0, y0 | 0); x1 = Math.min(W, Math.ceil(x1)); y1 = Math.min(H, Math.ceil(y1));
+  if (x1 <= x0 || y1 <= y0) return;
+  for (let y = y0; y < y1; y++)
+    for (let x = x0, k = y * W + x0; x < x1; x++, k++) img32[k] = PIX[INK[paint[k] * 2 + ((x + y) & 1)]];
+  sg.putImageData(img, 0, 0, x0, y0, x1 - x0, y1 - y0);
+  ask();
+}
+
+// ---------------------------------------------------------------- undo
+// One change at a time: the area it touched, as it was before and after.
+let act = null;
+const undos = [], redos = [];
+const box = () => ({ x0: W, y0: H, x1: 0, y1: 0 });
+const grow = (b, x0, y0, x1, y1) => {
+  b.x0 = Math.max(0, Math.min(b.x0, Math.floor(x0))); b.y0 = Math.max(0, Math.min(b.y0, Math.floor(y0)));
+  b.x1 = Math.min(W, Math.max(b.x1, Math.ceil(x1))); b.y1 = Math.min(H, Math.max(b.y1, Math.ceil(y1)));
+};
+function cut(arr, b) {
+  const w = b.x1 - b.x0, out = new Uint8Array(w * (b.y1 - b.y0));
+  for (let y = b.y0; y < b.y1; y++) out.set(arr.subarray(y * W + b.x0, y * W + b.x1), (y - b.y0) * w);
+  return out;
+}
+function put(part, b) {
+  const w = b.x1 - b.x0;
+  for (let y = b.y0; y < b.y1; y++) paint.set(part.subarray((y - b.y0) * w, (y - b.y0 + 1) * w), y * W + b.x0);
+  show(b.x0, b.y0, b.x1, b.y1);
+}
+function begin() { act = { base: paint.slice(), all: box() }; }
+// the change so far: pixels in b may have changed
+function touched(b) {
+  if (b.x1 <= b.x0 || b.y1 <= b.y0) return;
+  grow(act.all, b.x0, b.y0, b.x1, b.y1);
+  show(b.x0, b.y0, b.x1, b.y1);
+}
+// put back the area b as it was when the change began
+function restore(b) {
+  if (!b || b.x1 <= b.x0) return;
+  for (let y = b.y0; y < b.y1; y++) paint.set(act.base.subarray(y * W + b.x0, y * W + b.x1), y * W + b.x0);
+}
+function commit() {
+  const a = act;
+  act = null;
+  if (!a || a.all.x1 <= a.all.x0) return;
+  const before = cut(a.base, a.all), after = cut(paint, a.all);
+  if (before.every((v, i) => v === after[i])) return;
+  undos.push({ b: a.all, before, after });
+  redos.length = 0;
+  let bytes = 0;  // keep the history within ~40 MB
+  for (let i = undos.length - 1; i >= 0; i--) {
+    bytes += undos[i].before.length * 2;
+    if (bytes > 40e6 || undos.length - i > 200) { undos.splice(0, i + 1); break; }
+  }
+  changed();
+}
+function cancel() {
+  if (!act) return;
+  const b = act.all;
+  restore(b);
+  show(b.x0, b.y0, b.x1, b.y1);
+  act = null;
+}
+function undo() {
+  if (stroke) return;
+  const u = undos.pop();
+  if (!u) return;
+  put(u.before, u.b);
+  redos.push(u);
+  changed();
+  flash("元に戻す");
+}
+function redo() {
+  if (stroke) return;
+  const u = redos.pop();
+  if (!u) return;
+  put(u.after, u.b);
+  undos.push(u);
+  changed();
+  flash("やり直し");
+}
+function buttons() {
+  $("undo").disabled = !undos.length;
+  $("redo").disabled = !redos.length;
+}
+const isBlank = () => paint.every((v) => v === WHITE);
+function changed() { buttons(); save(); }
+
+// ---------------------------------------------------------------- saving (in this browser)
+// Saving is slow (packing ~190 KB and a PNG for the 画画 panel), so it waits until nothing has
+// touched the glass for SAVE_IDLE and never runs while a pen or finger is down: a save landing at
+// the start of the next stroke froze the page long enough to break the Apple Pencil's line.
+// One draft per shape, so turning the frame never opens a drawing at the wrong shape; the
+// portrait keys are the ones from before landscape existed. index.html shows THUMB_KEY's picture.
+const KEY = LAND ? "drawPaintL" : "drawPaint", THUMB_KEY = LAND ? "drawThumbL" : "drawThumb";
+// Both shapes hold the same number of pixels, so the stored length alone cannot tell them apart:
+// saves carry their size in front. A draft without it is from before, and those were all portrait.
+const SHAPE = `${W}x${H}:`;
+const SAVE_IDLE = 1500;
+let saveTimer = 0, unsaved = false, saveRun = 0;
+const drawing = () => !!stroke || touches.size > 0;
+function save() {
+  unsaved = true;
+  $("state").textContent = "未保存";
+  saveLater();
+}
+function saveLater(ms = SAVE_IDLE) {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveWhenIdle, ms);
+}
+function saveWhenIdle() {
+  if (!unsaved) return;
+  if (drawing()) return saveLater();  // still drawing: wait for the next quiet moment
+  const go = () => (drawing() ? saveLater() : writeSave());
+  if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 1000 });
+  else go();
+}
+// now = the page is going away: finish everything before returning
+function writeSave(now = false) {
+  if (!unsaved) return;
+  unsaved = false;
+  clearTimeout(saveTimer);
+  const run = ++saveRun;
+  const b = new Uint8Array(N / 2);
+  for (let k = 0; k < N; k += 2) b[k >> 1] = (paint[k] << 4) | paint[k + 1];
+  let s = "";
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  const failed = () => { $("state").textContent = "この端末に保存できません。フレームに送っておいてください"; };
+  const done = () => { if (run === saveRun && !unsaved) $("state").textContent = "この端末に保存済み"; };
+  try { localStorage.setItem(KEY, SHAPE + btoa(s)); } catch { return failed(); }
+  // and a picture of it for the 画画 panel, encoded off the main thread when there is time
+  if (isBlank()) { try { localStorage.removeItem(THUMB_KEY); } catch {} return done(); }
+  const keep = (url) => { try { localStorage.setItem(THUMB_KEY, url); done(); } catch { failed(); } };
+  if (now || !src.toBlob) return keep(src.toDataURL("image/png"));
+  src.toBlob((png) => {
+    if (!png || run !== saveRun) return;
+    const r = new FileReader();
+    r.onload = () => { if (run === saveRun) keep(r.result); };
+    r.readAsDataURL(png);
+  }, "image/png");
+}
+addEventListener("pagehide", () => writeSave(true));
+document.addEventListener("visibilitychange", () => { if (document.hidden) writeSave(true); });
+function load() {
+  try {
+    let v = localStorage.getItem(KEY) || "";
+    const m = /^(\d+)x(\d+):/.exec(v);
+    if (m ? +m[1] !== W || +m[2] !== H : LAND) return;  // another shape's picture: never stretch it in
+    if (m) v = v.slice(m[0].length);
+    const s = atob(v);
+    if (s.length !== N / 2) return;
+    for (let i = 0; i < s.length; i++) {
+      const v = s.charCodeAt(i);
+      paint[i * 2] = COLORS[v >> 4] ? v >> 4 : WHITE;
+      paint[i * 2 + 1] = COLORS[v & 15] ? v & 15 : WHITE;
+    }
+  } catch {}
+}
+
+// ---------------------------------------------------------------- brushes
+// A round brush d pixels across, as offsets from the pixel it is centred on (odd d) or from the
+// corner it is centred on (even d: the pixel to its lower right)
+const discs = new Map();
+function disc(d) {
+  if (discs.has(d)) return discs.get(d);
+  const r2 = (d / 2) ** 2 + (d <= 3 ? 0.6 : 0.2), c = d % 2 ? 0 : 0.5, out = [], n = Math.ceil(d / 2) + 1;
+  for (let dy = -n; dy <= n; dy++)
+    for (let dx = -n; dx <= n; dx++) if ((dx + c) ** 2 + (dy + c) ** 2 <= r2) out.push(dx, dy);
+  const o = new Int16Array(out);
+  discs.set(d, o);
+  return o;
+}
+// the disc stamped at (x, y), every pixel to colour id; grows box b
+function stamp(x, y, d, id, b) {
+  const o = disc(d);
+  const cx = d % 2 ? Math.floor(x) : Math.round(x), cy = d % 2 ? Math.floor(y) : Math.round(y);
+  for (let i = 0; i < o.length; i += 2) {
+    const px = cx + o[i], py = cy + o[i + 1];
+    if (px >= 0 && py >= 0 && px < W && py < H) paint[py * W + px] = id;
+  }
+  const r = d / 2 + 1;
+  grow(b, cx - r, cy - r, cx + r + 1, cy + r + 1);
+}
+// the disc dragged from p to q, a stamp at least every half pixel
+function stampLine(p, q, d, id, b) {
+  const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) * 2));
+  for (let i = p === q ? n : 0; i <= n; i++) stamp(p[0] + (q[0] - p[0]) * (i / n), p[1] + (q[1] - p[1]) * (i / n), d, id, b);
+}
+
+// perfect-freehand's outline, filled at four times the size and cut at half coverage
+const mk = document.createElement("canvas");
+mk.width = W; mk.height = H;
+const mg = mk.getContext("2d", { willReadFrequently: true });
+function fillOutline(pts, id, b) {
+  if (pts.length < 3) return;
+  let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const r = { x0: W, y0: H, x1: 0, y1: 0 };
+  grow(r, x0 - 2, y0 - 2, x1 + 2, y1 + 2);
+  if (r.x1 <= r.x0 || r.y1 <= r.y0) return;
+  mg.clearRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+  mg.beginPath();
+  mg.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 0; i < pts.length; i++) {  // through the midpoints, as perfect-freehand's own SVG path
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+    mg.quadraticCurveTo(ax, ay, (ax + bx) / 2, (ay + by) / 2);
+  }
+  mg.closePath();
+  mg.fill();
+  const a = mg.getImageData(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0).data, w = r.x1 - r.x0;
+  for (let y = r.y0; y < r.y1; y++)
+    for (let x = r.x0, o = ((y - r.y0) * w) * 4 + 3; x < r.x1; x++, o += 4) if (a[o] >= 128) paint[y * W + x] = id;
+  grow(b, r.x0, r.y0, r.x1, r.y1);
+}
+
+// the bucket: the region of one colour around (x, y), four ways connected, to colour id
+function flood(x, y, id) {
+  const from = paint[y * W + x];
+  if (from === id) return null;
+  const b = box(), stack = [x, y];
+  while (stack.length) {
+    const sy = stack.pop(), sx = stack.pop();
+    if (paint[sy * W + sx] !== from) continue;
+    let l = sx, r = sx;
+    while (l > 0 && paint[sy * W + l - 1] === from) l--;
+    while (r < W - 1 && paint[sy * W + r + 1] === from) r++;
+    paint.fill(id, sy * W + l, sy * W + r + 1);
+    grow(b, l, sy, r + 1, sy + 1);
+    for (const ny of [sy - 1, sy + 1]) {
+      if (ny < 0 || ny >= H) continue;
+      for (let i = l; i <= r; i++)
+        if (paint[ny * W + i] === from && (i === l || paint[ny * W + i - 1] !== from)) stack.push(i, ny);
+    }
+  }
+  return b;
+}
+
+// ---------------------------------------------------------------- a stroke
+let stroke = null;
+function startStroke(e, p) {
+  const t = TOOLS[prefs.tool];
+  if (t.kind === "fill") {
+    const x = Math.floor(p[0]), y = Math.floor(p[1]);
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    begin();
+    const b = flood(x, y, prefs.color);
+    if (b) touched(b);
+    commit();
+    return;
+  }
+  begin();
+  stroke = { id: e.pointerId, type: e.pointerType, t0: performance.now(), tool: prefs.tool, kind: t.kind,
+             size: sizeOf(prefs.tool), color: t.erase ? WHITE : prefs.color, pts: [], prev: null, start: p, end: p, dirty: true, last: 0 };
+  addPoint(e, p);
+  if (stroke.kind === "spray") spray(16);
+  ask();
+}
+function addPoint(e, p) {
+  const s = stroke;
+  if (s.type === "pen") s.pts.push([p[0], p[1], Math.max(0.05, e.pressure || 0.5)]);
+  else s.pts.push([p[0], p[1]]);
+  s.end = p;
+  if (s.kind === "stamp") {  // stamp as it goes
+    const b = box(), n = s.pts.length;
+    stampLine(s.pts[Math.max(0, n - 2)], s.pts[n - 1], s.size, s.color, b);
+    touched(b);
+  } else s.dirty = true;
+}
+// once a frame: the brush's outline so far, or the shape, over the picture as it was
+function updateStroke(final = false) {
+  const s = stroke;
+  if (!s || (!s.dirty && !final)) return;
+  s.dirty = false;
+  if (s.kind === "free") {
+    const t = TOOLS[s.tool], opts = typeof t.opts === "function" ? t.opts(s.size) : t.opts;
+    const o = { ...opts, size: s.size, simulatePressure: s.type !== "pen", last: final };
+    restore(s.prev);
+    const b = box();
+    fillOutline(getStroke(s.pts, o), s.color, b);
+    if (t.tip) {  // a brush's tapered ends run out in a hair, never in a gap
+      const c = getStrokePoints(s.pts, o).map((q) => q.point);
+      for (let i = 1; i < c.length; i++) stampLine(c[i - 1], c[i], 1, s.color, b);
+    }
+    redraw(s, b);
+  } else if (s.kind === "shape") {
+    restore(s.prev);
+    const b = box();
+    shape(s, b);
+    redraw(s, b);
+  }
+}
+function redraw(s, b) {
+  const u = s.prev ? { ...s.prev } : box();
+  grow(u, b.x0, b.y0, b.x1, b.y1);
+  s.prev = b.x1 > b.x0 ? b : null;
+  if (u.x1 > u.x0) touched(u);
+}
+function shape(s, b) {
+  let [x0, y0] = s.start, [x1, y1] = s.end;
+  const d = s.size;
+  if (s.tool === "line") {
+    const len = Math.hypot(x1 - x0, y1 - y0), a = Math.atan2(y1 - y0, x1 - x0), step = Math.PI / 12;  // near 15°: exactly
+    const k = Math.round(a / step);
+    if (Math.abs(a - k * step) < 0.05) { x1 = x0 + len * Math.cos(k * step); y1 = y0 + len * Math.sin(k * step); }
+    stampLine([x0, y0], [x1, y1], d, s.color, b);
+  } else if (s.tool === "rect") {
+    const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    for (let i = 0; i < 4; i++) stampLine(c[i], c[(i + 1) % 4], d, s.color, b);
+  } else {
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = Math.abs(x1 - x0) / 2, ry = Math.abs(y1 - y0) / 2;
+    const n = Math.max(12, Math.ceil(Math.PI * (rx + ry)));
+    let p = [cx + rx, cy];
+    for (let i = 1; i <= n; i++) {
+      const q = [cx + rx * Math.cos((i / n) * 2 * Math.PI), cy + ry * Math.sin((i / n) * 2 * Math.PI)];
+      stampLine(p, q, d, s.color, b);
+      p = q;
+    }
+  }
+}
+// spray paint: single pixels at random in the circle, as many as the time held (and the pressure)
+function spray(ms) {
+  const s = stroke, [x, y] = s.end, r = s.size / 2, b = box();
+  const pr = s.type === "pen" ? s.pts[s.pts.length - 1][2] * 1.6 : 1;
+  const n = Math.round(r * r * 0.0035 * ms * pr) + 1;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 2 * Math.PI, d = r * Math.sqrt(Math.random());
+    const px = Math.floor(x + d * Math.cos(a)), py = Math.floor(y + d * Math.sin(a));
+    if (px >= 0 && py >= 0 && px < W && py < H) paint[py * W + px] = s.color;
+  }
+  grow(b, x - r - 1, y - r - 1, x + r + 2, y + r + 2);
+  touched(b);
+}
+function endStroke() {
+  if (!stroke) return;
+  updateStroke(true);
+  stroke = null;
+  commit();
+  ask();
+}
+function dropStroke() {
+  if (!stroke) return;
+  stroke = null;
+  cancel();
+  ask();
+}
+
+// ---------------------------------------------------------------- the view
+// The picture on the screen canvas at scale s (screen px per panel pixel), its top left at (ox, oy),
+// drawn without smoothing so every panel pixel stays a sharp square.
+const stage = $("stage"), screen = $("screen"), sc = screen.getContext("2d");
+const view = { s: 1, ox: 0, oy: 0 };
+let fit = 1, sw = 0, sh = 0, dpr = 1, fitted = true, hover = null, frame = 0, rect = null;
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+let stageBg = css("--stage"), bezel = css("--bezel");
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { stageBg = css("--stage"); bezel = css("--bezel"); ask(); });
+
+function layout() {
+  const r = stage.getBoundingClientRect();
+  rect = r;
+  sw = r.width; sh = r.height; dpr = devicePixelRatio || 1;
+  screen.width = Math.round(sw * dpr); screen.height = Math.round(sh * dpr);
+  fit = Math.min((sw - 36) / W, (sh - 36) / H);
+  if (fitted) home(); else clampView();
+  ask();
+}
+function home() {
+  view.s = fit;
+  view.ox = (sw - W * fit) / 2;
+  view.oy = (sh - H * fit) / 2;
+  fitted = true;
+  zoomLabel();
+}
+function clampView() {  // keep at least a corner of the picture on the screen
+  const m = 60;
+  view.ox = Math.min(sw - m, Math.max(m - W * view.s, view.ox));
+  view.oy = Math.min(sh - m, Math.max(m - H * view.s, view.oy));
+}
+function zoomTo(s, cx, cy) {
+  s = Math.min(fit * 16, Math.max(fit * 0.6, s));
+  const px = (cx - view.ox) / view.s, py = (cy - view.oy) / view.s;
+  view.s = s; view.ox = cx - px * s; view.oy = cy - py * s;
+  fitted = false;
+  clampView();
+  zoomLabel();
+  ask();
+}
+function zoomLabel() { $("zoomBtn").textContent = Math.round((view.s / fit) * 100) + "%"; sizeDot(); }
+new ResizeObserver(layout).observe(stage);
+$("zoomBtn").onclick = () => { home(); ask(); };
+
+function ask() { if (!frame) frame = requestAnimationFrame(render); }
+function render() {
+  frame = 0;
+  if (stroke) {
+    updateStroke();
+    if (stroke?.kind === "spray") {
+      const now = performance.now();
+      spray(Math.min(50, now - (stroke.last || now)));
+      stroke.last = now;
+      ask();
+    }
+  }
+  const { s } = view, ox = Math.round(view.ox * dpr) / dpr, oy = Math.round(view.oy * dpr) / dpr, pw = W * s, ph = H * s;
+  sc.setTransform(dpr, 0, 0, dpr, 0, 0);
+  sc.fillStyle = stageBg;
+  sc.fillRect(0, 0, sw, sh);
+  const e = Math.max(5, Math.min(12, s * 8));  // the frame's black edge round the panel
+  sc.save();
+  sc.fillStyle = bezel;
+  sc.beginPath();
+  if (sc.roundRect) sc.roundRect(ox - e, oy - e, pw + 2 * e, ph + 2 * e, 4); else sc.rect(ox - e, oy - e, pw + 2 * e, ph + 2 * e);
+  sc.fill();
+  sc.restore();
+  sc.imageSmoothingEnabled = false;
+  sc.drawImage(src, ox, oy, pw, ph);
+  if (s * dpr >= 12) {  // close up: the pixel grid
+    sc.strokeStyle = "rgba(0,0,0,.12)";
+    sc.lineWidth = 1 / dpr;
+    sc.beginPath();
+    const x0 = Math.max(0, Math.floor(-ox / s)), x1 = Math.min(W, Math.ceil((sw - ox) / s));
+    const y0 = Math.max(0, Math.floor(-oy / s)), y1 = Math.min(H, Math.ceil((sh - oy) / s));
+    for (let x = x0; x <= x1; x++) { sc.moveTo(ox + x * s, oy + y0 * s); sc.lineTo(ox + x * s, oy + y1 * s); }
+    for (let y = y0; y <= y1; y++) { sc.moveTo(ox + x0 * s, oy + y * s); sc.lineTo(ox + x1 * s, oy + y * s); }
+    sc.stroke();
+  }
+  // where the brush is: a ring its size (a crosshair for the bucket), over any colour
+  if (hover && !(stroke && stroke.type === "touch")) {
+    const t = TOOLS[prefs.tool], [hx, hy] = hover, x = ox + hx * s, y = oy + hy * s;
+    sc.lineWidth = 1;
+    if (t.kind === "fill") {
+      for (const [c, w] of [["rgba(255,255,255,.9)", 3], ["#1d1f22", 1]]) {
+        sc.strokeStyle = c; sc.lineWidth = w; sc.beginPath();
+        sc.moveTo(x - 9, y); sc.lineTo(x + 9, y); sc.moveTo(x, y - 9); sc.lineTo(x, y + 9); sc.stroke();
+      }
+    } else {
+      const r = Math.max(2, (sizeOf(prefs.tool) * s) / 2);
+      sc.strokeStyle = "rgba(255,255,255,.9)"; sc.lineWidth = 3;
+      sc.beginPath(); sc.arc(x, y, r, 0, 7); sc.stroke();
+      sc.strokeStyle = "#1d1f22"; sc.lineWidth = 1;
+      sc.beginPath(); sc.arc(x, y, r, 0, 7); sc.stroke();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- input
+// Pencil or mouse draws. A finger draws too until an Apple Pencil has been used here; from then
+// on fingers only move the picture. Two fingers pinch and pan; a quick two-finger tap undoes, a
+// three-finger tap redoes.
+let penSeen = localStorage.getItem("drawPen") === "1";
+const touches = new Map();
+let gest = null, tap = null;
+const at = (e) => [(e.clientX - rect.left - view.ox) / view.s, (e.clientY - rect.top - view.oy) / view.s];
+const pt = (e) => ({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+
+function gestureStart() {
+  const p = [...touches.values()];
+  if (p.length >= 2) {
+    const mx = (p[0].x + p[1].x) / 2, my = (p[0].y + p[1].y) / 2;
+    gest = { two: true, mx, my, d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, s: view.s, ox: view.ox, oy: view.oy };
+  } else if (p.length === 1) gest = { two: false, x: p[0].x, y: p[0].y, ox: view.ox, oy: view.oy };
+  else gest = null;
+}
+function gestureMove() {
+  const p = [...touches.values()];
+  if (!gest) return;
+  if (gest.two && p.length >= 2) {
+    const mx = (p[0].x + p[1].x) / 2, my = (p[0].y + p[1].y) / 2, d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+    if (Math.abs(d - gest.d) > 12 || Math.hypot(mx - gest.mx, my - gest.my) > 12) tap.moved = true;
+    if (!tap.moved) return;
+    const s = Math.min(fit * 16, Math.max(fit * 0.6, (gest.s * d) / gest.d));
+    const px = (gest.mx - gest.ox) / gest.s, py = (gest.my - gest.oy) / gest.s;
+    view.s = s; view.ox = mx - px * s; view.oy = my - py * s;
+  } else if (!gest.two && p.length === 1) {
+    if (Math.hypot(p[0].x - gest.x, p[0].y - gest.y) > 8) tap.moved = true;
+    view.ox = gest.ox + p[0].x - gest.x; view.oy = gest.oy + p[0].y - gest.y;
+  } else return;
+  fitted = false;
+  clampView();
+  zoomLabel();
+  ask();
+}
+
+screen.addEventListener("pointerdown", (e) => {
+  rect = stage.getBoundingClientRect();
+  if (e.pointerType === "touch") {
+    touches.set(e.pointerId, pt(e));
+    if (touches.size === 1) tap = { t: performance.now(), n: 1, moved: false };
+    tap.n = Math.max(tap.n, touches.size);
+    if (touches.size >= 2) {  // a second finger: a stroke just begun was the start of a gesture
+      if (stroke && stroke.type === "touch") performance.now() - stroke.t0 < 300 ? dropStroke() : endStroke();
+      gestureStart();
+      return;
+    }
+    if (penSeen) { gestureStart(); return; }
+  } else if (e.pointerType === "pen") {
+    if (!penSeen) { penSeen = true; try { localStorage.setItem("drawPen", "1"); } catch {} }
+  } else if (e.button !== 0) return;
+  if (stroke) return;
+  e.preventDefault();
+  try { screen.setPointerCapture(e.pointerId); } catch {}
+  hover = e.pointerType === "touch" ? null : at(e);
+  startStroke(e, at(e));
+});
+screen.addEventListener("pointermove", (e) => {
+  if (!rect) rect = stage.getBoundingClientRect();
+  if (e.pointerType === "touch" && touches.has(e.pointerId)) {
+    touches.set(e.pointerId, pt(e));
+    if (gest) gestureMove();
+  }
+  if (stroke && e.pointerId === stroke.id) {
+    const evs = e.getCoalescedEvents?.() || [];
+    for (const ev of evs.length ? evs : [e]) addPoint(ev, at(ev));
+    ask();
+  }
+  if (e.pointerType !== "touch") { hover = at(e); ask(); }
+});
+function lift(e) {
+  if (e.pointerType === "touch" && touches.has(e.pointerId)) {
+    touches.delete(e.pointerId);
+    if (touches.size === 0) {
+      if (tap && !tap.moved && performance.now() - tap.t < 350 && !stroke) {
+        if (tap.n === 2) undo();
+        else if (tap.n === 3) redo();
+      }
+      gest = null;
+    } else gestureStart();
+  }
+  if (stroke && e.pointerId === stroke.id) {
+    if (e.type === "pointercancel" && stroke.type === "touch") dropStroke();
+    else endStroke();
+  }
+}
+screen.addEventListener("pointerup", lift);
+screen.addEventListener("pointercancel", lift);
+screen.addEventListener("pointerleave", (e) => { if (e.pointerType !== "touch" && !stroke) { hover = null; ask(); } });
+// a trackpad pinch or ctrl + wheel zooms, the wheel scrolls
+stage.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  rect = stage.getBoundingClientRect();
+  if (e.ctrlKey || e.metaKey) zoomTo(view.s * Math.exp(-e.deltaY * 0.01), e.clientX - rect.left, e.clientY - rect.top);
+  else { view.ox -= e.deltaX; view.oy -= e.deltaY; fitted = false; clampView(); ask(); }
+}, { passive: false });
+for (const t of ["gesturestart", "gesturechange", "dblclick", "contextmenu"]) document.addEventListener(t, (e) => e.preventDefault());
+addEventListener("keydown", (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
+  else if (e.key === "[" || e.key === "]") setSize(sizeOf(prefs.tool) + (e.key === "]" ? 1 : -1) * Math.max(1, Math.round(sizeOf(prefs.tool) * 0.15)));
+  else if (e.key === "0" && mod) { e.preventDefault(); home(); ask(); }
+});
+
+// ---------------------------------------------------------------- the rails
+let flashTimer = 0;
+function flash(t) {
+  const h = $("hint");
+  h.textContent = t;
+  h.classList.add("on");
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => h.classList.remove("on"), t.length > 6 ? 3600 : 700);
+}
+function toast(t) {
+  const el = $("toast");
+  el.textContent = t;
+  el.classList.add("on");
+  clearTimeout(el.timer);
+  el.timer = setTimeout(() => el.classList.remove("on"), 2800);
+}
+
+const toolRail = $("tools");
+for (const [key, t] of Object.entries(TOOLS)) {
+  const b = document.createElement("button");
+  b.className = "tool";
+  b.dataset.t = key;
+  b.title = b.ariaLabel = t.name;
+  b.innerHTML = `<svg class="i" viewBox="0 0 24 24">${ICONS[key]}</svg>`;
+  b.onclick = () => pickTool(key);
+  toolRail.append(b);
+}
+toolRail.insertAdjacentHTML("beforeend", `<i class="sep"></i><div class="size" id="size"><div class="dot"><i id="dot"></i></div>
+  <div class="track" id="track"><i class="knob"></i></div><span class="val" id="sizeVal"></span></div>`);
+function pickTool(key) {
+  prefs.tool = key;
+  if (!TOOLS[key].erase && TOOLS[key].kind !== "fill") prefs.lastBrush = key;
+  keepPrefs();
+  for (const b of toolRail.querySelectorAll(".tool")) b.classList.toggle("on", b.dataset.t === key);
+  const t = TOOLS[key];
+  $("size").style.visibility = t.kind === "fill" ? "hidden" : "";
+  sizeDot();
+  ask();
+}
+// size: along the track from the smallest to the largest, evenly on a log scale
+const tOf = (t, v) => Math.log(v / t.min) / Math.log(t.max / t.min);
+function setSize(v) {
+  const t = TOOLS[prefs.tool];
+  if (t.kind === "fill") return;
+  prefs.sizes[prefs.tool] = Math.round(Math.min(t.max, Math.max(t.min, v)));
+  keepPrefs();
+  sizeDot();
+  ask();
+}
+function sizeDot() {
+  const t = TOOLS[prefs.tool];
+  if (t.kind === "fill") return;
+  const v = sizeOf(prefs.tool);
+  $("track").style.setProperty("--t", tOf(t, v));
+  $("sizeVal").textContent = v;
+  const d = Math.max(2, Math.min(44, v * view.s));  // the brush as big as it draws on the picture now
+  const c = COLORS[t.erase ? WHITE : prefs.color];
+  Object.assign($("dot").style, { width: d + "px", height: d + "px", background: swatchBg(t.erase ? 0 : prefs.color),
+    backgroundSize: Math.max(2, view.s * 2) + "px", imageRendering: "pixelated", boxShadow: c.a === WHITE || t.erase ? "inset 0 0 0 1px var(--mute)" : "" });
+}
+const track = $("track");
+function fromTrack(e) {
+  const r = track.getBoundingClientRect(), t = TOOLS[prefs.tool];
+  const upright = r.height > r.width;
+  const f = upright ? 1 - (e.clientY - r.top - 14) / (r.height - 28) : (e.clientX - r.left - 14) / (r.width - 28);
+  setSize(t.min * Math.pow(t.max / t.min, Math.min(1, Math.max(0, f))));
+}
+track.onpointerdown = (e) => { try { track.setPointerCapture(e.pointerId); } catch {} fromTrack(e); };
+track.onpointermove = (e) => { if (track.hasPointerCapture?.(e.pointerId)) fromTrack(e); };
+
+// inks: plain, or a checker of two (drawn as the pixels themselves)
+const patterns = new Map();
+function swatchBg(id) {
+  const c = COLORS[id];
+  if (c.a === c.b) return `rgb(${PALETTE[c.a].join()})`;
+  if (!patterns.has(id)) {
+    const p = document.createElement("canvas");
+    p.width = p.height = 2;
+    const g = p.getContext("2d");
+    for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) { g.fillStyle = `rgb(${PALETTE[(x + y) & 1 ? c.b : c.a].join()})`; g.fillRect(x, y, 1, 1); }
+    patterns.set(id, `url(${p.toDataURL()})`);
+  }
+  return patterns.get(id);
+}
+const colorRail = $("colors");
+function swatch(id) {
+  const b = document.createElement("button");
+  b.className = "sw";
+  b.dataset.c = id;
+  b.title = b.ariaLabel = COLORS[id].name;
+  b.style.background = swatchBg(id);
+  b.style.backgroundSize = "6px 6px";
+  b.onclick = () => pickColor(id);
+  return b;
+}
+for (const id of SOLID) colorRail.append(swatch(id));
+colorRail.insertAdjacentHTML("beforeend", '<i class="sep"></i>');
+MIXES.forEach((_, k) => colorRail.append(swatch(6 + k)));
+function pickColor(id) {
+  prefs.color = id;
+  keepPrefs();
+  for (const b of colorRail.querySelectorAll(".sw")) b.classList.toggle("on", +b.dataset.c === id);
+  if (TOOLS[prefs.tool].erase) pickTool(prefs.lastBrush || "pen");
+  sizeDot();
+}
+
+$("undo").onclick = undo;
+$("redo").onclick = redo;
+function wipe(quiet) {
+  if (isBlank()) return quiet || toast("キャンバスはもう空です");
+  begin();
+  paint.fill(WHITE);
+  touched({ x0: 0, y0: 0, x1: W, y1: H });
+  commit();
+  if (!quiet) toast("消去しました · 元に戻せます");
+}
+$("clear").onclick = () => wipe();
+
+// ---------------------------------------------------------------- send to the frame
+const inks = () => {
+  const out = new Uint8Array(N);
+  for (let y = 0, k = 0; y < H; y++) for (let x = 0; x < W; x++, k++) out[k] = INK[paint[k] * 2 + ((x + y) & 1)];
+  return out;
+};
+function markDur() { for (const b of $("dur").children) b.classList.toggle("on", b.dataset.v === prefs.dur); }
+$("dur").onclick = (e) => { const b = e.target.closest("button"); if (b) { prefs.dur = b.dataset.v; keepPrefs(); markDur(); } };
+markDur();
+const popOn = (on) => { $("pop").hidden = $("shade").hidden = !on; };
+$("shade").onclick = () => popOn(false);
+$("send").onclick = () => {
+  if (isBlank()) return toast("何か描いてください");
+  if (!host) return toast("メイン画面から開いてください");  // the link to the frame lives there
+  $("thumb").getContext("2d").drawImage(src, 0, 0);  // sized W x H at start-up
+  popOn(true);
+};
+let sending = false;
+$("go").onclick = async () => {
+  if (sending) return;
+  sending = true;
+  const go = $("go");
+  go.textContent = "送信中…";
+  const min = prefs.dur === "today" ? Math.max(10, Math.round((new Date().setHours(24, 0, 0, 0) - Date.now()) / 60000)) : +prefs.dur;
+  const fd = new FormData();
+  fd.append("frame", new Blob([pack(inks(), W, H)]), "frame.bin");
+  // over Bluetooth a frame takes a while: the same 120 s as a 留言 from the main page
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 120000);
+  try {
+    if (!host) throw new Error("メイン画面から開いてください");
+    const r = await host.api(`/api/message?min=${min}&kind=draw&land=${LAND ? 1 : 0}`, { method: "POST", body: fd, signal: stop.signal,
+      onProgress: (f) => { go.textContent = `送信中… ${Math.round(f * 100)}%`; } });
+    if (!r.ok) throw new Error((await r.text()) || r.status);
+    const { id } = await Promise.resolve().then(() => r.json()).catch(() => ({}));
+    popOn(false);
+    toast("送りました。30秒ほどでフレームに表示されます");
+    if (id) follow(`msg:${id}`);
+  } catch (e) {
+    toast("送れませんでした：" + (e.name === "AbortError" ? "フレームから応答がありません" : e.name === "TypeError" ? "フレームにつながりません" : e.message));
+  }
+  clearTimeout(timer);
+  sending = false;
+  go.textContent = "送信";
+};
+// how the frame gets on with it, in the title bar
+async function follow(key) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 120000) {
+    await new Promise((r) => setTimeout(r, 1500));
+    let st;
+    try { st = await (await host.api("/api/status")).json(); } catch { continue; }
+    if (st.want !== key && st.shown !== key) return;
+    if (st.shown === key && !st.phase) { $("state").textContent = "フレームに表示中"; return; }
+    $("state").textContent = st.phase === "draw" ? "フレームを書き換え中…" : st.phase === "send" && st.progress ? `フレームへ転送 ${st.progress}%` : "フレームへ転送中…";
+  }
+}
+
+// ---------------------------------------------------------------- start
+$("thumb").width = W; $("thumb").height = H;
+// 画報 cannot be shown on a landscape frame, so a drawing there gives way to the photos only
+if (LAND) $("popNote").textContent = "フレームにどのくらい表示しますか？ 時間が来たら写真に戻ります。";
+load();
+show(0, 0, W, H);
+pickTool(prefs.tool);
+pickColor(prefs.color);
+buttons();
+$("state").textContent = isBlank() ? "この端末に自動で保存されます" : "前回の続きから";
+if (location.hash === "#new") { wipe(true); history.replaceState(null, "", location.pathname); }
+if (!localStorage.getItem("drawHinted")) {
+  flash(matchMedia("(pointer: coarse)").matches ? "ピンチで拡大 · 2本指タップで戻す · 3本指でやり直し" : "スクロールで移動 · ⌘＋スクロールで拡大 · ⌘Z で元に戻す");
+  try { localStorage.setItem("drawHinted", "1"); } catch {}
+}
+</script>
+</body>
+</html>
